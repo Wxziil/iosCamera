@@ -72,10 +72,12 @@ jobs:
           }
           dependencies {
               implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'androidx.lifecycle:lifecycle-livedata:2.6.1'
               implementation 'androidx.camera:camera-core:1.2.3'
               implementation 'androidx.camera:camera-camera2:1.2.3'
               implementation 'androidx.camera:camera-lifecycle:1.2.3'
               implementation 'androidx.camera:camera-view:1.2.3'
+              implementation 'androidx.camera:camera-video:1.2.3'
           }
           EOF
 
@@ -83,8 +85,11 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+              <uses-feature android:name="android.hardware.camera.any" android:required="false" />
               <application android:allowBackup="true" android:label="iOS Camera" android:theme="@style/Theme.AppCompat.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true">
+                  <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -94,119 +99,1167 @@ jobs:
           </manifest>
           EOF
 
-          cat << 'EOF' > app/src/main/res/drawable/shutter_button.xml
+          # ---------- ICONS ----------
+          cat << 'EOF' > app/src/main/res/drawable/ic_settings.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFF" android:pathData="M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94c0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6s3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/ic_flash.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFF" android:pathData="M7,2v11h3v9l7,-12h-4l4,-8z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/ic_flip.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFF" android:pathData="M12,6v3l4,-4l-4,-4v3c-4.42,0 -8,3.58 -8,8c0,1.57 0.46,3.03 1.24,4.26L6.7,14.8c-0.45,-0.83 -0.7,-1.79 -0.7,-2.8c0,-3.31 2.69,-6 6,-6zM18.76,7.74L17.3,9.2c0.44,0.84 0.7,1.79 0.7,2.8c0,3.31 -2.69,6 -6,6v-3l-4,4l4,4v-3c4.42,0 8,-3.58 8,-8c0,-1.57 -0.46,-3.03 -1.24,-4.26z" />
+              <path android:fillColor="#FFFFFF" android:pathData="M12,9.8a2.2,2.2 0 1,0 0.01,0z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/ic_gallery.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFF" android:pathData="M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2zM8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z" />
+          </vector>
+          EOF
+
+          # ---------- SHAPES ----------
+          cat << 'EOF' > app/src/main/res/drawable/shutter_ring.xml
           <?xml version="1.0" encoding="utf-8"?>
           <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-              <solid android:color="#FFFFFF" />
-              <stroke android:width="4dp" android:color="#AAAAAA" />
+              <stroke android:width="4dp" android:color="#FFFFFF" />
           </shape>
           EOF
 
-          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
+          cat << 'EOF' > app/src/main/res/drawable/pill_idle.xml
           <?xml version="1.0" encoding="utf-8"?>
-          <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-              android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000">
-              <androidx.camera.view.PreviewView android:id="@+id/viewFinder" android:layout_width="match_parent" android:layout_height="match_parent" />
-              <View android:id="@+id/flashOverlay" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#FFFFFF" android:visibility="gone" />
-              <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_alignParentBottom="true" android:layout_centerHorizontal="true" android:layout_marginBottom="160dp" android:background="#55000000" android:orientation="horizontal" android:padding="8dp">
-                  <Button android:id="@+id/btn05" android:layout_width="50dp" android:layout_height="50dp" android:background="@android:color/transparent" android:text="0.5x" android:textColor="#55FFFFFF" android:textStyle="bold" />
-                  <Button android:id="@+id/btn1" android:layout_width="50dp" android:layout_height="50dp" android:background="@android:color/transparent" android:text="1x" android:textColor="#FFFFFFFF" android:textStyle="bold" />
-                  <Button android:id="@+id/btn2" android:layout_width="50dp" android:layout_height="50dp" android:background="@android:color/transparent" android:text="2x" android:textColor="#55FFFFFF" android:textStyle="bold" />
-              </LinearLayout>
-              <View android:layout_width="80dp" android:layout_height="80dp" android:layout_alignParentBottom="true" android:layout_centerHorizontal="true" android:layout_marginBottom="40dp" android:background="@drawable/shutter_button" />
-          </RelativeLayout>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+              <solid android:color="#66000000" />
+          </shape>
           EOF
 
+          cat << 'EOF' > app/src/main/res/drawable/pill_selected.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+              <solid android:color="#FFFFFF" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/zoom_bar_bg.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#44000000" />
+              <corners android:radius="30dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/mode_selected.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <stroke android:width="2dp" android:color="#CCFFFFFF" />
+              <corners android:radius="22dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/ratio_bg.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <stroke android:width="2dp" android:color="#FFFFFF" />
+              <corners android:radius="8dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/gallery_bg.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FF2A2A2A" />
+              <corners android:radius="14dp" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/rec_bg.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#E53935" />
+              <corners android:radius="8dp" />
+          </shape>
+          EOF
+
+          # ---------- LAYOUT ----------
+          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="#000000">
+
+              <androidx.camera.view.PreviewView
+                  android:id="@+id/viewFinder"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent" />
+
+              <View
+                  android:id="@+id/flashOverlay"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:background="#FFFFFF"
+                  android:visibility="gone" />
+
+              <TextView
+                  android:id="@+id/recTimer"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_gravity="top|center_horizontal"
+                  android:layout_marginTop="72dp"
+                  android:background="@drawable/rec_bg"
+                  android:paddingLeft="12dp"
+                  android:paddingRight="12dp"
+                  android:paddingTop="3dp"
+                  android:paddingBottom="3dp"
+                  android:text="00:00"
+                  android:textColor="#FFFFFF"
+                  android:textSize="15sp"
+                  android:textStyle="bold"
+                  android:visibility="gone" />
+
+              <LinearLayout
+                  android:id="@+id/topBar"
+                  android:layout_width="match_parent"
+                  android:layout_height="60dp"
+                  android:background="#000000"
+                  android:orientation="horizontal">
+
+                  <ImageView
+                      android:id="@+id/btnSettings"
+                      android:layout_width="0dp"
+                      android:layout_height="match_parent"
+                      android:layout_weight="1"
+                      android:contentDescription="Settings"
+                      android:padding="16dp"
+                      android:src="@drawable/ic_settings" />
+
+                  <FrameLayout
+                      android:id="@+id/btnFlash"
+                      android:layout_width="0dp"
+                      android:layout_height="match_parent"
+                      android:layout_weight="1">
+                      <ImageView
+                          android:id="@+id/ivFlash"
+                          android:layout_width="28dp"
+                          android:layout_height="28dp"
+                          android:layout_gravity="center"
+                          android:src="@drawable/ic_flash" />
+                      <TextView
+                          android:id="@+id/tvFlashA"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:layout_gravity="center"
+                          android:layout_marginLeft="20dp"
+                          android:layout_marginTop="12dp"
+                          android:text="A"
+                          android:textColor="#FFFFFF"
+                          android:textSize="12sp"
+                          android:textStyle="bold" />
+                  </FrameLayout>
+
+                  <View
+                      android:layout_width="0dp"
+                      android:layout_height="match_parent"
+                      android:layout_weight="1" />
+
+                  <FrameLayout
+                      android:id="@+id/btnRatio"
+                      android:layout_width="0dp"
+                      android:layout_height="match_parent"
+                      android:layout_weight="1">
+                      <TextView
+                          android:id="@+id/tvRatio"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:layout_gravity="center"
+                          android:background="@drawable/ratio_bg"
+                          android:paddingLeft="10dp"
+                          android:paddingRight="10dp"
+                          android:paddingTop="4dp"
+                          android:paddingBottom="4dp"
+                          android:text="3:4"
+                          android:textColor="#FFFFFF"
+                          android:textSize="14sp"
+                          android:textStyle="bold" />
+                  </FrameLayout>
+
+                  <View
+                      android:layout_width="0dp"
+                      android:layout_height="match_parent"
+                      android:layout_weight="1" />
+              </LinearLayout>
+
+              <LinearLayout
+                  android:id="@+id/zoomBar"
+                  android:layout_width="wrap_content"
+                  android:layout_height="56dp"
+                  android:layout_gravity="top|center_horizontal"
+                  android:background="@drawable/zoom_bar_bg"
+                  android:gravity="center"
+                  android:orientation="horizontal"
+                  android:paddingLeft="6dp"
+                  android:paddingRight="6dp" />
+
+              <LinearLayout
+                  android:id="@+id/bottomPanel"
+                  android:layout_width="match_parent"
+                  android:layout_height="190dp"
+                  android:layout_gravity="bottom"
+                  android:background="#000000"
+                  android:orientation="vertical">
+
+                  <LinearLayout
+                      android:id="@+id/modeRow"
+                      android:layout_width="match_parent"
+                      android:layout_height="52dp"
+                      android:gravity="center"
+                      android:orientation="horizontal">
+                      <TextView
+                          android:id="@+id/tvPhoto"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:paddingLeft="16dp"
+                          android:paddingRight="16dp"
+                          android:paddingTop="7dp"
+                          android:paddingBottom="7dp"
+                          android:text="PHOTO"
+                          android:textColor="#FFFFFF"
+                          android:textSize="15sp" />
+                      <TextView
+                          android:id="@+id/tvVideo"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:layout_marginLeft="8dp"
+                          android:paddingLeft="16dp"
+                          android:paddingRight="16dp"
+                          android:paddingTop="7dp"
+                          android:paddingBottom="7dp"
+                          android:text="VIDEO"
+                          android:textColor="#FFFFFF"
+                          android:textSize="15sp" />
+                  </LinearLayout>
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="0dp"
+                      android:layout_weight="1"
+                      android:orientation="horizontal">
+
+                      <FrameLayout
+                          android:layout_width="0dp"
+                          android:layout_height="match_parent"
+                          android:layout_weight="1">
+                          <ImageView
+                              android:id="@+id/btnGallery"
+                              android:layout_width="52dp"
+                              android:layout_height="52dp"
+                              android:layout_gravity="center"
+                              android:background="@drawable/gallery_bg"
+                              android:clipToOutline="true"
+                              android:contentDescription="Gallery"
+                              android:padding="14dp"
+                              android:scaleType="centerCrop"
+                              android:src="@drawable/ic_gallery" />
+                      </FrameLayout>
+
+                      <FrameLayout
+                          android:layout_width="0dp"
+                          android:layout_height="match_parent"
+                          android:layout_weight="1">
+                          <FrameLayout
+                              android:id="@+id/shutter"
+                              android:layout_width="80dp"
+                              android:layout_height="80dp"
+                              android:layout_gravity="center">
+                              <View
+                                  android:id="@+id/shutterRing"
+                                  android:layout_width="80dp"
+                                  android:layout_height="80dp"
+                                  android:alpha="0"
+                                  android:background="@drawable/shutter_ring" />
+                              <View
+                                  android:id="@+id/shutterInner"
+                                  android:layout_width="62dp"
+                                  android:layout_height="62dp"
+                                  android:layout_gravity="center" />
+                          </FrameLayout>
+                      </FrameLayout>
+
+                      <FrameLayout
+                          android:layout_width="0dp"
+                          android:layout_height="match_parent"
+                          android:layout_weight="1">
+                          <ImageView
+                              android:id="@+id/btnFlip"
+                              android:layout_width="52dp"
+                              android:layout_height="52dp"
+                              android:layout_gravity="center"
+                              android:contentDescription="Flip camera"
+                              android:padding="10dp"
+                              android:src="@drawable/ic_flip" />
+                      </FrameLayout>
+                  </LinearLayout>
+              </LinearLayout>
+
+              <FrameLayout
+                  android:id="@+id/settingsPanel"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:background="#F2101010"
+                  android:clickable="true"
+                  android:focusable="true"
+                  android:visibility="gone">
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="match_parent"
+                      android:orientation="vertical"
+                      android:padding="24dp">
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:gravity="center_vertical"
+                          android:orientation="horizontal">
+                          <TextView
+                              android:layout_width="0dp"
+                              android:layout_height="wrap_content"
+                              android:layout_weight="1"
+                              android:text="Settings"
+                              android:textColor="#FFFFFF"
+                              android:textSize="24sp"
+                              android:textStyle="bold" />
+                          <TextView
+                              android:id="@+id/btnCloseSettings"
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:padding="10dp"
+                              android:text="✕"
+                              android:textColor="#FFFFFF"
+                              android:textSize="22sp" />
+                      </LinearLayout>
+
+                      <ScrollView
+                          android:layout_width="match_parent"
+                          android:layout_height="0dp"
+                          android:layout_weight="1"
+                          android:layout_marginTop="16dp">
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:orientation="vertical">
+
+                              <TextView
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:text="Zoom buttons"
+                                  android:textColor="#FFFFFF"
+                                  android:textSize="18sp"
+                                  android:textStyle="bold" />
+                              <TextView
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="4dp"
+                                  android:text="1x is always shown. A button appears only if your camera supports that zoom."
+                                  android:textColor="#99FFFFFF"
+                                  android:textSize="13sp" />
+                              <LinearLayout
+                                  android:id="@+id/zoomOptions"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="8dp"
+                                  android:orientation="vertical" />
+
+                              <TextView
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="28dp"
+                                  android:text="Video"
+                                  android:textColor="#FFFFFF"
+                                  android:textSize="18sp"
+                                  android:textStyle="bold" />
+                              <androidx.appcompat.widget.SwitchCompat
+                                  android:id="@+id/switchStab"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="8dp"
+                                  android:padding="6dp"
+                                  android:text="Digital stabilization"
+                                  android:textColor="#FFFFFF"
+                                  android:textSize="17sp" />
+                              <TextView
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="4dp"
+                                  android:text="Works in video mode if the phone supports it."
+                                  android:textColor="#99FFFFFF"
+                                  android:textSize="13sp" />
+                          </LinearLayout>
+                      </ScrollView>
+                  </LinearLayout>
+              </FrameLayout>
+          </FrameLayout>
+          EOF
+
+          # ---------- JAVA ----------
           cat << 'EOF' > app/src/main/java/com/example/ioscam/MainActivity.java
           package com.example.ioscam;
+
           import android.Manifest;
           import android.animation.ObjectAnimator;
+          import android.animation.ValueAnimator;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
           import android.content.pm.PackageManager;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.graphics.Color;
+          import android.graphics.Matrix;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.hardware.camera2.CameraCharacteristics;
+          import android.hardware.camera2.CameraManager;
+          import android.hardware.camera2.CaptureRequest;
+          import android.media.ExifInterface;
+          import android.media.MediaMetadataRetriever;
+          import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.provider.MediaStore;
+          import android.view.Gravity;
+          import android.view.ScaleGestureDetector;
           import android.view.View;
-          import android.widget.Button;
+          import android.view.ViewGroup;
+          import android.view.animation.PathInterpolator;
+          import android.widget.CheckBox;
+          import android.widget.FrameLayout;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
           import androidx.annotation.NonNull;
           import androidx.appcompat.app.AppCompatActivity;
+          import androidx.appcompat.widget.SwitchCompat;
+          import androidx.camera.camera2.interop.Camera2Interop;
+          import androidx.camera.core.AspectRatio;
           import androidx.camera.core.Camera;
           import androidx.camera.core.CameraSelector;
+          import androidx.camera.core.ExtendableBuilder;
+          import androidx.camera.core.ImageCapture;
+          import androidx.camera.core.ImageCaptureException;
           import androidx.camera.core.Preview;
+          import androidx.camera.core.ZoomState;
           import androidx.camera.lifecycle.ProcessCameraProvider;
+          import androidx.camera.video.FallbackStrategy;
+          import androidx.camera.video.MediaStoreOutputOptions;
+          import androidx.camera.video.PendingRecording;
+          import androidx.camera.video.Quality;
+          import androidx.camera.video.QualitySelector;
+          import androidx.camera.video.Recorder;
+          import androidx.camera.video.Recording;
+          import androidx.camera.video.VideoCapture;
+          import androidx.camera.video.VideoRecordEvent;
           import androidx.camera.view.PreviewView;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
+          import androidx.lifecycle.LiveData;
           import com.google.common.util.concurrent.ListenableFuture;
-          import java.util.concurrent.ExecutionException;
+          import java.io.InputStream;
+          import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Date;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.concurrent.Executor;
 
           public class MainActivity extends AppCompatActivity {
+              private static final int REQ_PERMS = 10;
+              private static final float[] EXTRA_LEVELS = {0.5f, 2f, 3f, 4f, 5f, 8f, 10f};
+
+              private FrameLayout root, btnFlash, btnRatio, shutter, settingsPanel;
               private PreviewView viewFinder;
+              private View flashOverlay, bottomPanel, modeRow, shutterInner, shutterRing;
+              private LinearLayout zoomBar;
+              private TextView tvPhoto, tvVideo, tvRatio, tvFlashA, recTimer;
+              private ImageView ivFlash, btnGallery, btnFlip, btnSettings;
+              private GradientDrawable innerDrawable;
+              private int shutterColor = Color.WHITE;
+
+              private SharedPreferences prefs;
+              private Executor mainExecutor;
+
+              private ProcessCameraProvider provider;
               private Camera camera;
-              private View flashOverlay;
-              private Button btn05, btn1, btn2;
-              private float currentZoom = 1.0f;
+              private ImageCapture imageCapture;
+              private VideoCapture<Recorder> videoCapture;
+              private Recording activeRecording;
+              private LiveData<ZoomState> zoomLive;
+
+              private boolean videoMode = false;
+              private boolean ratio169 = false;
+              private boolean recording = false;
+              private boolean stabilization = false;
+              private boolean hasFlash = false;
+              private boolean videoTorch = false;
+              private int photoFlash = 1; // 0 off, 1 auto, 2 on
+              private int lensFacing = CameraSelector.LENS_FACING_BACK;
+
+              private float currentZoom = 1f, minZoom = 1f, maxZoom = 1f;
+              private ValueAnimator zoomAnimator, shutterAnimator;
+              private ObjectAnimator pulse;
+              private final List<Float> levels = new ArrayList<>();
+              private final List<TextView> pills = new ArrayList<>();
+              private int selectedPill = -1;
+              private ScaleGestureDetector scaleDetector;
+
+              private Uri lastUri;
+              private boolean lastIsVideo;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
                   setContentView(R.layout.activity_main);
+                  getWindow().setStatusBarColor(Color.BLACK);
+                  mainExecutor = ContextCompat.getMainExecutor(this);
+                  prefs = getSharedPreferences("cam", MODE_PRIVATE);
+                  stabilization = prefs.getBoolean("stab", false);
+
+                  root = findViewById(R.id.root);
                   viewFinder = findViewById(R.id.viewFinder);
                   flashOverlay = findViewById(R.id.flashOverlay);
-                  btn05 = findViewById(R.id.btn05);
-                  btn1 = findViewById(R.id.btn1);
-                  btn2 = findViewById(R.id.btn2);
+                  bottomPanel = findViewById(R.id.bottomPanel);
+                  modeRow = findViewById(R.id.modeRow);
+                  zoomBar = findViewById(R.id.zoomBar);
+                  tvPhoto = findViewById(R.id.tvPhoto);
+                  tvVideo = findViewById(R.id.tvVideo);
+                  tvRatio = findViewById(R.id.tvRatio);
+                  tvFlashA = findViewById(R.id.tvFlashA);
+                  recTimer = findViewById(R.id.recTimer);
+                  ivFlash = findViewById(R.id.ivFlash);
+                  btnGallery = findViewById(R.id.btnGallery);
+                  btnFlip = findViewById(R.id.btnFlip);
+                  btnSettings = findViewById(R.id.btnSettings);
+                  btnFlash = findViewById(R.id.btnFlash);
+                  btnRatio = findViewById(R.id.btnRatio);
+                  shutter = findViewById(R.id.shutter);
+                  shutterInner = findViewById(R.id.shutterInner);
+                  shutterRing = findViewById(R.id.shutterRing);
+                  settingsPanel = findViewById(R.id.settingsPanel);
 
-                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, 10);
-                  } else { startCamera(); }
+                  viewFinder.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
+                  viewFinder.setScaleType(PreviewView.ScaleType.FILL_CENTER);
 
-                  btn05.setOnClickListener(v -> setZoom(0.5f));
-                  btn1.setOnClickListener(v -> setZoom(1.0f));
-                  btn2.setOnClickListener(v -> setZoom(2.0f));
+                  innerDrawable = new GradientDrawable();
+                  innerDrawable.setColor(Color.WHITE);
+                  innerDrawable.setCornerRadius(dp(31));
+                  shutterInner.setBackground(innerDrawable);
+
+                  root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+                      if ((r - l) != (orr - ol) || (b - t) != (ob - ot)) root.post(this::applyLayout);
+                  });
+                  root.post(this::applyLayout);
+
+                  setupSettings();
+                  setupClicks();
+                  updateModeUi();
+                  ensurePermissions();
               }
 
-              private void startCamera() {
-                  ListenableFuture<ProcessCameraProvider> cameraProviderFuture = ProcessCameraProvider.getInstance(this);
-                  cameraProviderFuture.addListener(() -> {
-                      try {
-                          ProcessCameraProvider cameraProvider = cameraProviderFuture.get();
-                          Preview preview = new Preview.Builder().build();
-                          preview.setSurfaceProvider(viewFinder.getSurfaceProvider());
-                          camera = cameraProvider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview);
-                      } catch (ExecutionException | InterruptedException e) { e.printStackTrace(); }
-                  }, ContextCompat.getMainExecutor(this));
+              // ------------------------------------------------ layout
+              private int dp(float v) {
+                  return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
               }
 
-              private void setZoom(float ratio) {
-                  if (camera == null) return;
-                  if ((currentZoom < 1.0f) != (ratio < 1.0f)) {
-                      flashOverlay.setAlpha(0f);
-                      flashOverlay.setVisibility(View.VISIBLE);
-                      ObjectAnimator fadeIn = ObjectAnimator.ofFloat(flashOverlay, "alpha", 0f, 0.8f);
-                      fadeIn.setDuration(150);
-                      fadeIn.start();
-                      flashOverlay.postDelayed(() -> {
-                          camera.getCameraControl().setZoomRatio(ratio);
-                          ObjectAnimator fadeOut = ObjectAnimator.ofFloat(flashOverlay, "alpha", 0.8f, 0f);
-                          fadeOut.setDuration(250);
-                          fadeOut.start();
-                          flashOverlay.postDelayed(() -> flashOverlay.setVisibility(View.GONE), 250);
-                      }, 150);
-                  } else {
-                      camera.getCameraControl().setZoomRatio(ratio);
+              private void applyLayout() {
+                  int w = root.getWidth(), h = root.getHeight();
+                  if (w == 0 || h == 0) return;
+                  boolean tall = videoMode || ratio169;
+                  int topH = dp(60);
+                  int pvH = Math.round(w * (tall ? 16f / 9f : 4f / 3f));
+                  FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(w, pvH, Gravity.TOP);
+                  pp.topMargin = topH;
+                  viewFinder.setLayoutParams(pp);
+
+                  int previewBottom = topH + pvH;
+                  int panelTop = Math.min(previewBottom, h - dp(190));
+                  FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h - panelTop, Gravity.TOP);
+                  bp.topMargin = panelTop;
+                  bottomPanel.setLayoutParams(bp);
+                  bottomPanel.setBackgroundColor(previewBottom > panelTop ? 0x66000000 : 0xFF000000);
+
+                  FrameLayout.LayoutParams zp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(56), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                  zp.topMargin = panelTop - dp(56) - dp(10);
+                  zoomBar.setLayoutParams(zp);
+              }
+
+              // ------------------------------------------------ clicks
+              private void setupClicks() {
+                  tvPhoto.setOnClickListener(v -> setMode(false));
+                  tvVideo.setOnClickListener(v -> setMode(true));
+
+                  shutter.setOnClickListener(v -> {
+                      if (videoMode) toggleRecording(); else takePhoto();
+                  });
+
+                  btnFlip.setOnClickListener(v -> {
+                      if (recording || provider == null) return;
+                      btnFlip.animate().rotationBy(180f).setDuration(350).start();
+                      lensFacing = lensFacing == CameraSelector.LENS_FACING_BACK
+                              ? CameraSelector.LENS_FACING_FRONT : CameraSelector.LENS_FACING_BACK;
+                      currentZoom = 1f;
+                      bindWithFade();
+                  });
+
+                  btnRatio.setOnClickListener(v -> {
+                      if (recording) return;
+                      if (videoMode) { toast("Video is always 9:16"); return; }
+                      ratio169 = !ratio169;
+                      updateModeUi();
+                      applyLayout();
+                      bindWithFade();
+                  });
+
+                  btnFlash.setOnClickListener(v -> onFlashClick());
+
+                  btnSettings.setOnClickListener(v -> { if (!recording) openSettings(); });
+                  findViewById(R.id.btnCloseSettings).setOnClickListener(v -> closeSettings());
+
+                  btnGallery.setOnClickListener(v -> openGallery());
+
+                  scaleDetector = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                      @Override
+                      public boolean onScale(ScaleGestureDetector d) {
+                          if (camera == null) return false;
+                          if (zoomAnimator != null) zoomAnimator.cancel();
+                          float z = Math.max(minZoom, Math.min(maxZoom, currentZoom * d.getScaleFactor()));
+                          currentZoom = z;
+                          camera.getCameraControl().setZoomRatio(z);
+                          updatePills(z);
+                          return true;
+                      }
+                  });
+                  viewFinder.setOnTouchListener((v, e) -> { scaleDetector.onTouchEvent(e); return true; });
+              }
+
+              // ------------------------------------------------ settings
+              private void setupSettings() {
+                  LinearLayout opts = findViewById(R.id.zoomOptions);
+                  for (float l : EXTRA_LEVELS) {
+                      final float lv = l;
+                      CheckBox cb = new CheckBox(this);
+                      cb.setText(fmt(l) + "x");
+                      cb.setTextColor(Color.WHITE);
+                      cb.setTextSize(17);
+                      cb.setPadding(dp(8), dp(6), 0, dp(6));
+                      cb.setChecked(prefs.getBoolean("z_" + lv, lv == 0.5f || lv == 2f));
+                      cb.setOnCheckedChangeListener((b, c) -> {
+                          prefs.edit().putBoolean("z_" + lv, c).apply();
+                          rebuildPills();
+                          updatePills(currentZoom);
+                      });
+                      opts.addView(cb);
                   }
-                  currentZoom = ratio;
-                  updateButtons(ratio);
+                  SwitchCompat sw = findViewById(R.id.switchStab);
+                  sw.setChecked(stabilization);
+                  sw.setOnCheckedChangeListener((b, c) -> {
+                      stabilization = c;
+                      prefs.edit().putBoolean("stab", c).apply();
+                      if (c && !isStabSupported(lensFacing)) {
+                          toast("This camera doesn't support digital stabilization");
+                      }
+                  });
               }
 
-              private void updateButtons(float ratio) {
-                  btn05.setTextColor(ratio == 0.5f ? 0xFFFFFFFF : 0x55FFFFFF);
-                  btn1.setTextColor(ratio == 1.0f ? 0xFFFFFFFF : 0x55FFFFFF);
-                  btn2.setTextColor(ratio == 2.0f ? 0xFFFFFFFF : 0x55FFFFFF);
+              private void openSettings() {
+                  settingsPanel.setVisibility(View.VISIBLE);
+                  settingsPanel.setAlpha(0f);
+                  settingsPanel.setTranslationY(dp(30));
+                  settingsPanel.animate().alpha(1f).translationY(0f).setDuration(220).start();
+              }
+
+              private void closeSettings() {
+                  settingsPanel.animate().alpha(0f).translationY(dp(30)).setDuration(180)
+                          .withEndAction(() -> {
+                              settingsPanel.setVisibility(View.GONE);
+                              // apply stabilization change right away if in video mode
+                              if (videoMode && !recording) bindUseCases();
+                          }).start();
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (settingsPanel.getVisibility() == View.VISIBLE) closeSettings();
+                  else super.onBackPressed();
+              }
+
+              // ------------------------------------------------ permissions
+              private boolean has(String p) {
+                  return ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED;
+              }
+
+              private void ensurePermissions() {
+                  List<String> need = new ArrayList<>();
+                  if (!has(Manifest.permission.CAMERA)) need.add(Manifest.permission.CAMERA);
+                  if (!has(Manifest.permission.RECORD_AUDIO)) need.add(Manifest.permission.RECORD_AUDIO);
+                  if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P && !has(Manifest.permission.WRITE_EXTERNAL_STORAGE))
+                      need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+                  if (need.isEmpty()) startCamera();
+                  else ActivityCompat.requestPermissions(this, need.toArray(new String[0]), REQ_PERMS);
               }
 
               @Override
               public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
                   super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-                  if (requestCode == 10 && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) { startCamera(); }
+                  if (requestCode == REQ_PERMS) {
+                      if (has(Manifest.permission.CAMERA)) startCamera();
+                      else toast("Camera permission is required");
+                  }
+              }
+
+              // ------------------------------------------------ camera
+              private void startCamera() {
+                  if (provider != null) { bindUseCases(); return; }
+                  final ListenableFuture<ProcessCameraProvider> f = ProcessCameraProvider.getInstance(this);
+                  f.addListener(() -> {
+                      try {
+                          provider = f.get();
+                          bindUseCases();
+                      } catch (Exception e) {
+                          toast("Camera error: " + e.getMessage());
+                      }
+                  }, mainExecutor);
+              }
+
+              private <T> void applyStab(ExtendableBuilder<T> b) {
+                  new Camera2Interop.Extender<T>(b).setCaptureRequestOption(
+                          CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                          CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON);
+              }
+
+              private boolean isStabSupported(int lens) {
+                  try {
+                      CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
+                      int want = lens == CameraSelector.LENS_FACING_BACK
+                              ? CameraCharacteristics.LENS_FACING_BACK : CameraCharacteristics.LENS_FACING_FRONT;
+                      for (String id : cm.getCameraIdList()) {
+                          CameraCharacteristics c = cm.getCameraCharacteristics(id);
+                          Integer facing = c.get(CameraCharacteristics.LENS_FACING);
+                          if (facing != null && facing == want) {
+                              int[] modes = c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
+                              if (modes != null) {
+                                  for (int m : modes) {
+                                      if (m == CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_ON) return true;
+                                  }
+                              }
+                          }
+                      }
+                  } catch (Exception ignored) { }
+                  return false;
+              }
+
+              private void bindWithFade() {
+                  viewFinder.setAlpha(0.35f);
+                  bindUseCases();
+                  viewFinder.animate().alpha(1f).setDuration(350).start();
+              }
+
+              private void bindUseCases() {
+                  if (provider == null) return;
+                  if (zoomLive != null) zoomLive.removeObservers(this);
+                  provider.unbindAll();
+
+                  CameraSelector selector = new CameraSelector.Builder().requireLensFacing(lensFacing).build();
+                  int ar = (videoMode || ratio169) ? AspectRatio.RATIO_16_9 : AspectRatio.RATIO_4_3;
+                  boolean stab = videoMode && stabilization && isStabSupported(lensFacing);
+                  float keepZoom = currentZoom;
+
+                  Preview.Builder pb = new Preview.Builder().setTargetAspectRatio(ar);
+                  if (stab) applyStab(pb);
+                  Preview preview = pb.build();
+                  preview.setSurfaceProvider(viewFinder.getSurfaceProvider());
+
+                  try {
+                      if (videoMode) {
+                          Recorder recorder = new Recorder.Builder()
+                                  .setQualitySelector(QualitySelector.from(Quality.FHD,
+                                          FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
+                                  .build();
+                          VideoCapture.Builder<Recorder> vb = new VideoCapture.Builder<>(recorder);
+                          if (stab) applyStab(vb);
+                          videoCapture = vb.build();
+                          imageCapture = null;
+                          camera = provider.bindToLifecycle(this, selector, preview, videoCapture);
+                      } else {
+                          imageCapture = new ImageCapture.Builder()
+                                  .setTargetAspectRatio(ar)
+                                  .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                  .setFlashMode(captureFlash())
+                                  .build();
+                          videoCapture = null;
+                          camera = provider.bindToLifecycle(this, selector, preview, imageCapture);
+                      }
+                  } catch (Exception e) {
+                      toast("Can't start camera: " + e.getMessage());
+                      return;
+                  }
+
+                  hasFlash = camera.getCameraInfo().hasFlashUnit();
+                  if (videoMode) camera.getCameraControl().enableTorch(hasFlash && videoTorch);
+                  updateFlashUi();
+
+                  zoomLive = camera.getCameraInfo().getZoomState();
+                  ZoomState zs = zoomLive.getValue();
+                  if (zs != null && keepZoom >= zs.getMinZoomRatio() && keepZoom <= zs.getMaxZoomRatio() && keepZoom != 1f) {
+                      camera.getCameraControl().setZoomRatio(keepZoom);
+                  }
+                  zoomLive.observe(this, this::onZoomState);
+              }
+
+              private void onZoomState(ZoomState s) {
+                  if (s == null) return;
+                  boolean animating = zoomAnimator != null && zoomAnimator.isRunning();
+                  if (!animating) currentZoom = s.getZoomRatio();
+                  if (Math.abs(s.getMinZoomRatio() - minZoom) > 0.001f
+                          || Math.abs(s.getMaxZoomRatio() - maxZoom) > 0.001f || pills.isEmpty()) {
+                      minZoom = s.getMinZoomRatio();
+                      maxZoom = s.getMaxZoomRatio();
+                      rebuildPills();
+                  }
+                  if (!animating) updatePills(currentZoom);
+              }
+
+              // ------------------------------------------------ zoom pills + animation
+              private String fmt(float v) {
+                  if (Math.abs(v - Math.round(v)) < 0.05f) return String.valueOf(Math.round(v));
+                  return String.format(Locale.US, "%.1f", v);
+              }
+
+              private void rebuildPills() {
+                  zoomBar.removeAllViews();
+                  pills.clear();
+                  levels.clear();
+                  selectedPill = -1;
+
+                  List<Float> all = new ArrayList<>();
+                  all.add(1f);
+                  for (float l : EXTRA_LEVELS) {
+                      if (prefs.getBoolean("z_" + l, l == 0.5f || l == 2f)) all.add(l);
+                  }
+                  Collections.sort(all);
+                  for (final float l : all) {
+                      if (l != 1f && (l < minZoom - 0.01f || l > maxZoom + 0.01f)) continue;
+                      TextView t = new TextView(this);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(38), dp(38));
+                      lp.setMargins(dp(4), 0, dp(4), 0);
+                      t.setLayoutParams(lp);
+                      t.setGravity(Gravity.CENTER);
+                      t.setTextSize(12);
+                      t.setTypeface(null, Typeface.BOLD);
+                      t.setOnClickListener(v -> animateZoom(l));
+                      zoomBar.addView(t);
+                      pills.add(t);
+                      levels.add(l);
+                  }
+                  zoomBar.setVisibility(pills.size() > 1 ? View.VISIBLE : View.INVISIBLE);
+              }
+
+              private void updatePills(float cur) {
+                  if (pills.isEmpty()) return;
+                  int sel = 0;
+                  for (int i = 0; i < levels.size(); i++) {
+                      if (levels.get(i) <= cur + 0.02f) sel = i;
+                  }
+                  for (int i = 0; i < pills.size(); i++) {
+                      TextView t = pills.get(i);
+                      if (i == sel) t.setText(fmt(cur) + "x");
+                      else t.setText(fmt(levels.get(i)));
+                  }
+                  if (sel != selectedPill) {
+                      for (int i = 0; i < pills.size(); i++) {
+                          TextView t = pills.get(i);
+                          boolean s = i == sel;
+                          t.setBackgroundResource(s ? R.drawable.pill_selected : R.drawable.pill_idle);
+                          t.setTextColor(s ? Color.BLACK : Color.WHITE);
+                          t.animate().scaleX(s ? 1.2f : 1f).scaleY(s ? 1.2f : 1f).setDuration(180).start();
+                      }
+                      selectedPill = sel;
+                  }
+              }
+
+              // smooth "iPhone-like" zoom: real camera zoom each frame, so it IS recorded in video
+              private void animateZoom(float requested) {
+                  if (camera == null) return;
+                  final float target = Math.max(minZoom, Math.min(maxZoom, requested));
+                  final float from = currentZoom;
+                  if (Math.abs(from - target) < 0.005f) return;
+                  if (zoomAnimator != null) zoomAnimator.cancel();
+                  double octaves = Math.abs(Math.log(target / from) / Math.log(2));
+                  zoomAnimator = ValueAnimator.ofFloat(0f, 1f);
+                  zoomAnimator.setDuration((long) (320 + 160 * octaves));
+                  zoomAnimator.setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f));
+                  zoomAnimator.addUpdateListener(a -> {
+                      float f = (Float) a.getAnimatedValue();
+                      float z = (float) (from * Math.pow(target / from, f));
+                      currentZoom = z;
+                      camera.getCameraControl().setZoomRatio(z);
+                      updatePills(z);
+                  });
+                  zoomAnimator.start();
+              }
+
+              // ------------------------------------------------ mode / UI state
+              private void setMode(boolean video) {
+                  if (recording || video == videoMode) return;
+                  videoMode = video;
+                  updateModeUi();
+                  applyLayout();
+                  animateShutterColor(video ? 0xFFFF3B30 : Color.WHITE);
+                  shutterRing.animate().alpha(video ? 1f : 0f).setDuration(250).start();
+                  bindWithFade();
+              }
+
+              private void styleTab(TextView t, boolean sel) {
+                  t.setBackgroundResource(sel ? R.drawable.mode_selected : 0);
+                  t.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
+                  t.setAlpha(sel ? 1f : 0.75f);
+              }
+
+              private void updateModeUi() {
+                  styleTab(tvPhoto, !videoMode);
+                  styleTab(tvVideo, videoMode);
+                  tvRatio.setText(videoMode || ratio169 ? "9:16" : "3:4");
+                  btnRatio.setAlpha(videoMode ? 0.4f : 1f);
+                  updateFlashUi();
+              }
+
+              private int captureFlash() {
+                  return photoFlash == 1 ? ImageCapture.FLASH_MODE_AUTO
+                          : photoFlash == 2 ? ImageCapture.FLASH_MODE_ON : ImageCapture.FLASH_MODE_OFF;
+              }
+
+              private void onFlashClick() {
+                  if (!hasFlash) { toast("No flash on this camera"); return; }
+                  if (videoMode) {
+                      videoTorch = !videoTorch;
+                      if (camera != null) camera.getCameraControl().enableTorch(videoTorch);
+                  } else {
+                      photoFlash = photoFlash == 1 ? 2 : (photoFlash == 2 ? 0 : 1);
+                      if (imageCapture != null) imageCapture.setFlashMode(captureFlash());
+                  }
+                  updateFlashUi();
+              }
+
+              private void updateFlashUi() {
+                  btnFlash.setAlpha(hasFlash || camera == null ? 1f : 0.3f);
+                  if (videoMode) {
+                      ivFlash.setColorFilter(videoTorch ? 0xFFFFD60A : 0x99FFFFFF);
+                      tvFlashA.setVisibility(View.GONE);
+                  } else {
+                      if (photoFlash == 2) ivFlash.setColorFilter(0xFFFFD60A);
+                      else if (photoFlash == 1) ivFlash.setColorFilter(0xFFFFFFFF);
+                      else ivFlash.setColorFilter(0x99FFFFFF);
+                      tvFlashA.setVisibility(photoFlash == 1 ? View.VISIBLE : View.GONE);
+                  }
+              }
+
+              // ------------------------------------------------ shutter animations
+              private void animateShutterColor(int to) {
+                  ValueAnimator a = ValueAnimator.ofArgb(shutterColor, to);
+                  a.setDuration(250);
+                  a.addUpdateListener(v -> {
+                      shutterColor = (Integer) v.getAnimatedValue();
+                      innerDrawable.setColor(shutterColor);
+                  });
+                  a.start();
+              }
+
+              private void animateShutterMorph(boolean rec) {
+                  if (shutterAnimator != null) shutterAnimator.cancel();
+                  final float startScale = shutterInner.getScaleX();
+                  final float endScale = rec ? 0.55f : 1f;
+                  final float startR = innerDrawable.getCornerRadius();
+                  final float endR = rec ? dp(12) : dp(31);
+                  shutterAnimator = ValueAnimator.ofFloat(0f, 1f);
+                  shutterAnimator.setDuration(260);
+                  shutterAnimator.setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f));
+                  shutterAnimator.addUpdateListener(a -> {
+                      float f = (Float) a.getAnimatedValue();
+                      float s = startScale + (endScale - startScale) * f;
+                      shutterInner.setScaleX(s);
+                      shutterInner.setScaleY(s);
+                      innerDrawable.setCornerRadius(startR + (endR - startR) * f);
+                  });
+                  shutterAnimator.start();
+              }
+
+              private void playPhotoAnim() {
+                  shutter.animate().scaleX(0.88f).scaleY(0.88f).setDuration(70)
+                          .withEndAction(() -> shutter.animate().scaleX(1f).scaleY(1f).setDuration(140).start()).start();
+                  flashOverlay.setAlpha(0f);
+                  flashOverlay.setVisibility(View.VISIBLE);
+                  flashOverlay.animate().alpha(0.7f).setDuration(60).withEndAction(() ->
+                          flashOverlay.animate().alpha(0f).setDuration(200)
+                                  .withEndAction(() -> flashOverlay.setVisibility(View.GONE)).start()).start();
+              }
+
+              // ------------------------------------------------ photo
+              private void takePhoto() {
+                  if (imageCapture == null) return;
+                  playPhotoAnim();
+                  String name = "IMG_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+                  ContentValues cv = new ContentValues();
+                  cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                  cv.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+                  if (Build.VERSION.SDK_INT > Build.VERSION_CODES.P)
+                      cv.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/iOSCam");
+                  ImageCapture.OutputFileOptions o = new ImageCapture.OutputFileOptions.Builder(
+                          getContentResolver(), MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv).build();
+                  imageCapture.takePicture(o, mainExecutor, new ImageCapture.OnImageSavedCallback() {
+                      @Override
+                      public void onImageSaved(@NonNull ImageCapture.OutputFileResults r) {
+                          if (r.getSavedUri() != null) loadThumb(r.getSavedUri(), false);
+                      }
+
+                      @Override
+                      public void onError(@NonNull ImageCaptureException e) {
+                          toast("Photo error: " + e.getMessage());
+                      }
+                  });
+              }
+
+              // ------------------------------------------------ video
+              private void toggleRecording() {
+                  if (videoCapture == null) return;
+                  if (activeRecording != null) {
+                      activeRecording.stop();
+                      return;
+                  }
+                  String name = "VID_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+                  ContentValues cv = new ContentValues();
+                  cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                  if (Build.VERSION.SDK_INT > Build.VERSION_CODES.P)
+                      cv.put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/iOSCam");
+                  MediaStoreOutputOptions mo = new MediaStoreOutputOptions.Builder(
+                          getContentResolver(), MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+                          .setContentValues(cv).build();
+                  PendingRecording pr = videoCapture.getOutput().prepareRecording(this, mo);
+                  if (has(Manifest.permission.RECORD_AUDIO)) pr = pr.withAudioEnabled();
+                  activeRecording = pr.start(mainExecutor, this::onRecordEvent);
+                  setRecordingUi(true);
+              }
+
+              private void onRecordEvent(VideoRecordEvent e) {
+                  if (e instanceof VideoRecordEvent.Status) {
+                      long sec = e.getRecordingStats().getRecordedDurationNanos() / 1000000000L;
+                      recTimer.setText(String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60));
+                  } else if (e instanceof VideoRecordEvent.Finalize) {
+                      VideoRecordEvent.Finalize f = (VideoRecordEvent.Finalize) e;
+                      activeRecording = null;
+                      setRecordingUi(false);
+                      if (!f.hasError()) {
+                          loadThumb(f.getOutputResults().getOutputUri(), true);
+                      } else {
+                          toast("Recording error: " + f.getError());
+                      }
+                  }
+              }
+
+              private void setRecordingUi(boolean rec) {
+                  recording = rec;
+                  animateShutterMorph(rec);
+                  recTimer.setVisibility(rec ? View.VISIBLE : View.GONE);
+                  recTimer.setText("00:00");
+                  if (pulse != null) pulse.cancel();
+                  recTimer.setAlpha(1f);
+                  if (rec) {
+                      pulse = ObjectAnimator.ofFloat(recTimer, "alpha", 1f, 0.5f);
+                      pulse.setDuration(700);
+                      pulse.setRepeatCount(ValueAnimator.INFINITE);
+                      pulse.setRepeatMode(ValueAnimator.REVERSE);
+                      pulse.start();
+                  }
+                  float a = rec ? 0.3f : 1f;
+                  modeRow.setAlpha(a);
+                  btnFlip.setAlpha(a);
+                  btnSettings.setAlpha(a);
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  if (activeRecording != null) activeRecording.stop();
+              }
+
+              // ------------------------------------------------ gallery
+              private void loadThumb(final Uri uri, final boolean video) {
+                  lastUri = uri;
+                  lastIsVideo = video;
+                  new Thread(() -> {
+                      Bitmap bmp = null;
+                      try {
+                          if (video) {
+                              MediaMetadataRetriever mr = new MediaMetadataRetriever();
+                              mr.setDataSource(this, uri);
+                              bmp = mr.getFrameAtTime(0);
+                              mr.release();
+                          } else {
+                              BitmapFactory.Options o = new BitmapFactory.Options();
+                              o.inSampleSize = 8;
+                              InputStream is = getContentResolver().openInputStream(uri);
+                              bmp = BitmapFactory.decodeStream(is, null, o);
+                              is.close();
+                              InputStream is2 = getContentResolver().openInputStream(uri);
+                              ExifInterface ex = new ExifInterface(is2);
+                              int ori = ex.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                              is2.close();
+                              int deg = ori == ExifInterface.ORIENTATION_ROTATE_90 ? 90
+                                      : ori == ExifInterface.ORIENTATION_ROTATE_180 ? 180
+                                      : ori == ExifInterface.ORIENTATION_ROTATE_270 ? 270 : 0;
+                              if (deg != 0 && bmp != null) {
+                                  Matrix m = new Matrix();
+                                  m.postRotate(deg);
+                                  bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+                              }
+                          }
+                      } catch (Exception ignored) { }
+                      final Bitmap fb = bmp;
+                      if (fb != null) {
+                          runOnUiThread(() -> {
+                              btnGallery.setPadding(0, 0, 0, 0);
+                              btnGallery.setImageBitmap(fb);
+                          });
+                      }
+                  }).start();
+              }
+
+              private void openGallery() {
+                  try {
+                      Intent i;
+                      if (lastUri != null) {
+                          i = new Intent(Intent.ACTION_VIEW);
+                          i.setDataAndType(lastUri, lastIsVideo ? "video/*" : "image/*");
+                          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      } else {
+                          i = new Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+                      }
+                      startActivity(i);
+                  } catch (Exception e) {
+                      toast("No gallery app found");
+                  }
+              }
+
+              private void toast(String s) {
+                  Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
               }
           }
           EOF
