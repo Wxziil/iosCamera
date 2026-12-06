@@ -36,12 +36,12 @@ jobs:
           include ':app'
           EOF
 
+          # ИСПРАВЛЕНО: Убран блок allprojects, чтобы не было конфликта с settings.gradle
           cat << 'EOF' > build.gradle
           buildscript {
               repositories { google(); mavenCentral() }
               dependencies { classpath 'com.android.tools.build:gradle:8.1.1' }
           }
-          allprojects { repositories { google(); mavenCentral() } }
           EOF
 
           cat << 'EOF' > app/build.gradle
