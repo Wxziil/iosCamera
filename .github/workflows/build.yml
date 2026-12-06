@@ -554,7 +554,6 @@ jobs:
           import androidx.camera.core.AspectRatio;
           import androidx.camera.core.Camera;
           import androidx.camera.core.CameraSelector;
-          import androidx.camera.core.ExtendableBuilder;
           import androidx.camera.core.ImageCapture;
           import androidx.camera.core.ImageCaptureException;
           import androidx.camera.core.Preview;
@@ -841,12 +840,6 @@ jobs:
                   }, mainExecutor);
               }
 
-              private <T> void applyStab(ExtendableBuilder<T> b) {
-                  new Camera2Interop.Extender<T>(b).setCaptureRequestOption(
-                          CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                          CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON);
-              }
-
               private boolean isStabSupported(int lens) {
                   try {
                       CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
@@ -885,7 +878,12 @@ jobs:
                   float keepZoom = currentZoom;
 
                   Preview.Builder pb = new Preview.Builder().setTargetAspectRatio(ar);
-                  if (stab) applyStab(pb);
+                  if (stab) {
+                      // stabilization flag goes into the shared camera session, so it also applies to recording
+                      new Camera2Interop.Extender<Preview>(pb).setCaptureRequestOption(
+                              CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                              CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON);
+                  }
                   Preview preview = pb.build();
                   preview.setSurfaceProvider(viewFinder.getSurfaceProvider());
 
@@ -895,9 +893,7 @@ jobs:
                                   .setQualitySelector(QualitySelector.from(Quality.FHD,
                                           FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
                                   .build();
-                          VideoCapture.Builder<Recorder> vb = new VideoCapture.Builder<>(recorder);
-                          if (stab) applyStab(vb);
-                          videoCapture = vb.build();
+                          videoCapture = VideoCapture.withOutput(recorder);
                           imageCapture = null;
                           camera = provider.bindToLifecycle(this, selector, preview, videoCapture);
                       } else {
@@ -1266,7 +1262,13 @@ jobs:
           EOF
 
       - name: Build APK with Gradle
-        run: gradle assembleDebug
+        shell: bash
+        run: gradle assembleDebug --console=plain 2>&1 | tee build.log
+
+      - name: Show errors
+        if: failure()
+        shell: bash
+        run: grep -n -B1 -A4 "error:" build.log | head -60 || true
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
