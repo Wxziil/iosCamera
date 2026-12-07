@@ -1,9 +1,14 @@
-name: Build Native APK
+Name: Build Native APK
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
+env:
+  # Укажите "." если файлы создаются в корне репозитория,
+  # либо имя подпапки (например, "android"), если скрипт кладёт проект туда.
+  PROJECT_DIR: .
 
 jobs:
   build:
@@ -25,18 +30,36 @@ jobs:
 
       - name: Generate Android Project Files
         run: |
-          # ... (ЗДЕСЬ ОСТАВЬТЕ ВЕСЬ ВАШ ОГРОМНЫЙ СКРИПТ ГЕНЕРАЦИИ ФАЙЛОВ БЕЗ ИЗМЕНЕНИЙ) ...
-          
-          # ВАЖНО: Убедитесь, что вы дописали Java-код до конца! 
-          # Сейчас он обрывается на "if (u == null) return; i". 
-          # Вам нужно дописать этот файл, иначе сборка упадет с ошибкой компиляции.
+          set -e
 
-      # --- ДОБАВЛЕННЫЕ ШАГИ ---
+          # --- ВАШ СКРИПТ ГЕНЕРАЦИИ ФАЙЛОВ ---
+          # Вставьте сюда ваш скрипт генерации и допишите обрезанный Java-код до конца.
+          # Например:
+          # cat << 'EOF' > MainActivity.java
+          # ...
+          # EOF
+
+          # --- ПРОВЕРКА, ЧТО ФАЙЛЫ ПРОЕКТА СОЗДАНЫ ---
+          echo "Содержимое рабочей директории:"
+          ls -la
+          echo "Содержимое целевой директории проекта (${PROJECT_DIR}):"
+          ls -la "${PROJECT_DIR}"
+
+          if [ ! -f "${PROJECT_DIR}/settings.gradle" ] && [ ! -f "${PROJECT_DIR}/settings.gradle.kts" ]; then
+            echo "ОШИБКА: Не найден settings.gradle / settings.gradle.kts в ${PROJECT_DIR}"
+            exit 1
+          fi
+
+          if [ ! -f "${PROJECT_DIR}/build.gradle" ] && [ ! -f "${PROJECT_DIR}/build.gradle.kts" ]; then
+            echo "ОШИБКА: Не найден build.gradle / build.gradle.kts в ${PROJECT_DIR}"
+            exit 1
+          fi
+
       - name: Build with Gradle
-        run: gradle assembleDebug
+        run: gradle -p "${PROJECT_DIR}" assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: iOS-Camera-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
