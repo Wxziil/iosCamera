@@ -79,6 +79,7 @@ jobs:
               implementation 'androidx.camera:camera-lifecycle:1.2.3'
               implementation 'androidx.camera:camera-view:1.2.3'
               implementation 'androidx.camera:camera-video:1.2.3'
+              implementation 'androidx.camera:camera-extensions:1.2.3'
           }
           EOF
 
@@ -89,7 +90,7 @@ jobs:
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
               <uses-feature android:name="android.hardware.camera.any" android:required="false" />
-              <application android:allowBackup="true" android:label="iOS Camera" android:theme="@style/Theme.AppCompat.NoActionBar">
+              <application android:allowBackup="true" android:largeHeap="true" android:label="iOS Camera" android:theme="@style/Theme.AppCompat.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
@@ -456,7 +457,8 @@ jobs:
                           <LinearLayout
                               android:layout_width="match_parent"
                               android:layout_height="wrap_content"
-                              android:orientation="vertical">
+                              android:orientation="vertical"
+                              android:paddingBottom="48dp">
 
                               <TextView
                                   android:layout_width="wrap_content"
@@ -483,24 +485,60 @@ jobs:
                                   android:layout_width="wrap_content"
                                   android:layout_height="wrap_content"
                                   android:layout_marginTop="28dp"
-                                  android:text="Video"
+                                  android:text="Video stabilization"
                                   android:textColor="#FFFFFF"
                                   android:textSize="18sp"
                                   android:textStyle="bold" />
-                              <androidx.appcompat.widget.SwitchCompat
-                                  android:id="@+id/switchStab"
+                              <TextView
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="4dp"
+                                  android:text="Super = strongest (digital + optical if the phone has it). The picture is cropped a bit. If the preview goes black, switch to Standard."
+                                  android:textColor="#99FFFFFF"
+                                  android:textSize="13sp" />
+                              <LinearLayout
+                                  android:id="@+id/stabOptions"
                                   android:layout_width="match_parent"
                                   android:layout_height="wrap_content"
                                   android:layout_marginTop="8dp"
+                                  android:orientation="vertical" />
+
+                              <TextView
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="28dp"
+                                  android:text="Photo: AI mode"
+                                  android:textColor="#FFFFFF"
+                                  android:textSize="18sp"
+                                  android:textStyle="bold" />
+                              <TextView
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="4dp"
+                                  android:text="Your phone's own AI camera modes. Only modes supported by this camera are listed."
+                                  android:textColor="#99FFFFFF"
+                                  android:textSize="13sp" />
+                              <LinearLayout
+                                  android:id="@+id/aiOptions"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="8dp"
+                                  android:orientation="vertical" />
+
+                              <androidx.appcompat.widget.SwitchCompat
+                                  android:id="@+id/switchEnhance"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="20dp"
                                   android:padding="6dp"
-                                  android:text="Digital stabilization"
+                                  android:text="Enhance photo"
                                   android:textColor="#FFFFFF"
                                   android:textSize="17sp" />
                               <TextView
                                   android:layout_width="wrap_content"
                                   android:layout_height="wrap_content"
                                   android:layout_marginTop="4dp"
-                                  android:text="Works in video mode if the phone supports it."
+                                  android:text="Auto tone, richer colors and sharpening after each shot. Replaces the original, max about 12 MP."
                                   android:textColor="#99FFFFFF"
                                   android:textSize="13sp" />
                           </LinearLayout>
@@ -523,8 +561,12 @@ jobs:
           import android.content.pm.PackageManager;
           import android.graphics.Bitmap;
           import android.graphics.BitmapFactory;
+          import android.graphics.Canvas;
           import android.graphics.Color;
+          import android.graphics.ColorMatrix;
+          import android.graphics.ColorMatrixColorFilter;
           import android.graphics.Matrix;
+          import android.graphics.Paint;
           import android.graphics.Typeface;
           import android.graphics.drawable.GradientDrawable;
           import android.hardware.camera2.CameraCharacteristics;
@@ -536,6 +578,10 @@ jobs:
           import android.os.Build;
           import android.os.Bundle;
           import android.provider.MediaStore;
+          import android.renderscript.Allocation;
+          import android.renderscript.Element;
+          import android.renderscript.RenderScript;
+          import android.renderscript.ScriptIntrinsicConvolve3x3;
           import android.view.Gravity;
           import android.view.ScaleGestureDetector;
           import android.view.View;
@@ -545,6 +591,8 @@ jobs:
           import android.widget.FrameLayout;
           import android.widget.ImageView;
           import android.widget.LinearLayout;
+          import android.widget.RadioButton;
+          import android.widget.RadioGroup;
           import android.widget.TextView;
           import android.widget.Toast;
           import androidx.annotation.NonNull;
@@ -558,6 +606,8 @@ jobs:
           import androidx.camera.core.ImageCaptureException;
           import androidx.camera.core.Preview;
           import androidx.camera.core.ZoomState;
+          import androidx.camera.extensions.ExtensionMode;
+          import androidx.camera.extensions.ExtensionsManager;
           import androidx.camera.lifecycle.ProcessCameraProvider;
           import androidx.camera.video.FallbackStrategy;
           import androidx.camera.video.MediaStoreOutputOptions;
@@ -573,7 +623,9 @@ jobs:
           import androidx.core.content.ContextCompat;
           import androidx.lifecycle.LiveData;
           import com.google.common.util.concurrent.ListenableFuture;
+          import java.io.ByteArrayOutputStream;
           import java.io.InputStream;
+          import java.io.OutputStream;
           import java.text.SimpleDateFormat;
           import java.util.ArrayList;
           import java.util.Collections;
@@ -581,10 +633,14 @@ jobs:
           import java.util.List;
           import java.util.Locale;
           import java.util.concurrent.Executor;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
 
           public class MainActivity extends AppCompatActivity {
               private static final int REQ_PERMS = 10;
               private static final float[] EXTRA_LEVELS = {0.5f, 2f, 3f, 4f, 5f, 8f, 10f};
+
+              private interface IntCb { void run(int v); }
 
               private FrameLayout root, btnFlash, btnRatio, shutter, settingsPanel;
               private PreviewView viewFinder;
@@ -597,8 +653,10 @@ jobs:
 
               private SharedPreferences prefs;
               private Executor mainExecutor;
+              private final ExecutorService ioExec = Executors.newSingleThreadExecutor();
 
               private ProcessCameraProvider provider;
+              private ExtensionsManager extensionsManager;
               private Camera camera;
               private ImageCapture imageCapture;
               private VideoCapture<Recorder> videoCapture;
@@ -608,9 +666,12 @@ jobs:
               private boolean videoMode = false;
               private boolean ratio169 = false;
               private boolean recording = false;
-              private boolean stabilization = false;
               private boolean hasFlash = false;
               private boolean videoTorch = false;
+              private boolean settingsDirty = false;
+              private int stabMode = 0;   // 0 off, 1 standard, 2 super
+              private int aiMode = ExtensionMode.NONE;
+              private boolean enhance = false;
               private int photoFlash = 1; // 0 off, 1 auto, 2 on
               private int lensFacing = CameraSelector.LENS_FACING_BACK;
 
@@ -632,7 +693,9 @@ jobs:
                   getWindow().setStatusBarColor(Color.BLACK);
                   mainExecutor = ContextCompat.getMainExecutor(this);
                   prefs = getSharedPreferences("cam", MODE_PRIVATE);
-                  stabilization = prefs.getBoolean("stab", false);
+                  stabMode = prefs.getInt("stabMode", prefs.getBoolean("stab", false) ? 1 : 0);
+                  aiMode = prefs.getInt("ai", ExtensionMode.NONE);
+                  enhance = prefs.getBoolean("enhance", false);
 
                   root = findViewById(R.id.root);
                   viewFinder = findViewById(R.id.viewFinder);
@@ -752,6 +815,28 @@ jobs:
               }
 
               // ------------------------------------------------ settings
+              private void buildRadio(LinearLayout parent, String[] names, final int[] vals, int selected, final IntCb cb) {
+                  parent.removeAllViews();
+                  RadioGroup g = new RadioGroup(this);
+                  g.setOrientation(RadioGroup.VERTICAL);
+                  for (int i = 0; i < names.length; i++) {
+                      RadioButton rb = new RadioButton(this);
+                      rb.setId(View.generateViewId());
+                      rb.setText(names[i]);
+                      rb.setTextColor(Color.WHITE);
+                      rb.setTextSize(17);
+                      rb.setPadding(dp(8), dp(6), 0, dp(6));
+                      g.addView(rb);
+                      if (vals[i] == selected) rb.setChecked(true);
+                  }
+                  g.setOnCheckedChangeListener((grp, id) -> {
+                      View child = grp.findViewById(id);
+                      int idx = grp.indexOfChild(child);
+                      if (idx >= 0 && idx < vals.length) cb.run(vals[idx]);
+                  });
+                  parent.addView(g);
+              }
+
               private void setupSettings() {
                   LinearLayout opts = findViewById(R.id.zoomOptions);
                   for (float l : EXTRA_LEVELS) {
@@ -769,18 +854,63 @@ jobs:
                       });
                       opts.addView(cb);
                   }
-                  SwitchCompat sw = findViewById(R.id.switchStab);
-                  sw.setChecked(stabilization);
+
+                  LinearLayout stabBox = findViewById(R.id.stabOptions);
+                  buildRadio(stabBox, new String[]{"Off", "Standard", "Super (strongest)"},
+                          new int[]{0, 1, 2}, stabMode, val -> {
+                              stabMode = val;
+                              prefs.edit().putInt("stabMode", val).apply();
+                              settingsDirty = true;
+                              boolean[] cap = getStabCaps(lensFacing);
+                              if (val == 1 && !cap[0]) {
+                                  toast("Standard stabilization isn't supported on this camera");
+                              } else if (val == 2) {
+                                  if (cap[1]) toast("Super stabilization on");
+                                  else if (cap[0] || cap[2]) toast("Super not fully supported, using standard + optical");
+                                  else toast("Stabilization isn't supported on this camera");
+                              }
+                          });
+
+                  SwitchCompat sw = findViewById(R.id.switchEnhance);
+                  sw.setChecked(enhance);
                   sw.setOnCheckedChangeListener((b, c) -> {
-                      stabilization = c;
-                      prefs.edit().putBoolean("stab", c).apply();
-                      if (c && !isStabSupported(lensFacing)) {
-                          toast("This camera doesn't support digital stabilization");
+                      enhance = c;
+                      prefs.edit().putBoolean("enhance", c).apply();
+                  });
+              }
+
+              private void refreshAiOptions() {
+                  LinearLayout box = findViewById(R.id.aiOptions);
+                  List<String> names = new ArrayList<>();
+                  List<Integer> vals = new ArrayList<>();
+                  names.add("Off");
+                  vals.add(ExtensionMode.NONE);
+                  if (extensionsManager != null) {
+                      CameraSelector base = new CameraSelector.Builder().requireLensFacing(lensFacing).build();
+                      int[] modes = {ExtensionMode.AUTO, ExtensionMode.HDR, ExtensionMode.NIGHT, ExtensionMode.FACE_RETOUCH};
+                      String[] mn = {"Auto (AI)", "HDR", "Night", "Face retouch"};
+                      for (int i = 0; i < modes.length; i++) {
+                          try {
+                              if (extensionsManager.isExtensionAvailable(base, modes[i])) {
+                                  names.add(mn[i]);
+                                  vals.add(modes[i]);
+                              }
+                          } catch (Exception ignored) { }
                       }
+                  }
+                  int[] arr = new int[vals.size()];
+                  for (int i = 0; i < arr.length; i++) arr[i] = vals.get(i);
+                  int sel = vals.contains(aiMode) ? aiMode : ExtensionMode.NONE;
+                  buildRadio(box, names.toArray(new String[0]), arr, sel, val -> {
+                      aiMode = val;
+                      prefs.edit().putInt("ai", val).apply();
+                      settingsDirty = true;
                   });
               }
 
               private void openSettings() {
+                  settingsDirty = false;
+                  refreshAiOptions();
                   settingsPanel.setVisibility(View.VISIBLE);
                   settingsPanel.setAlpha(0f);
                   settingsPanel.setTranslationY(dp(30));
@@ -791,8 +921,10 @@ jobs:
                   settingsPanel.animate().alpha(0f).translationY(dp(30)).setDuration(180)
                           .withEndAction(() -> {
                               settingsPanel.setVisibility(View.GONE);
-                              // apply stabilization change right away if in video mode
-                              if (videoMode && !recording) bindUseCases();
+                              if (settingsDirty && !recording) {
+                                  settingsDirty = false;
+                                  bindUseCases();
+                              }
                           }).start();
               }
 
@@ -833,14 +965,30 @@ jobs:
                   f.addListener(() -> {
                       try {
                           provider = f.get();
-                          bindUseCases();
                       } catch (Exception e) {
                           toast("Camera error: " + e.getMessage());
+                          return;
+                      }
+                      try {
+                          final ListenableFuture<ExtensionsManager> ef = ExtensionsManager.getInstanceAsync(this, provider);
+                          ef.addListener(() -> {
+                              try {
+                                  extensionsManager = ef.get();
+                              } catch (Exception e) {
+                                  extensionsManager = null;
+                              }
+                              bindUseCases();
+                          }, mainExecutor);
+                      } catch (Exception e) {
+                          extensionsManager = null;
+                          bindUseCases();
                       }
                   }, mainExecutor);
               }
 
-              private boolean isStabSupported(int lens) {
+              // returns {standard supported, super(preview) supported, optical supported}
+              private boolean[] getStabCaps(int lens) {
+                  boolean[] r = new boolean[3];
                   try {
                       CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
                       int want = lens == CameraSelector.LENS_FACING_BACK
@@ -848,17 +996,43 @@ jobs:
                       for (String id : cm.getCameraIdList()) {
                           CameraCharacteristics c = cm.getCameraCharacteristics(id);
                           Integer facing = c.get(CameraCharacteristics.LENS_FACING);
-                          if (facing != null && facing == want) {
-                              int[] modes = c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
-                              if (modes != null) {
-                                  for (int m : modes) {
-                                      if (m == CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_ON) return true;
-                                  }
+                          if (facing == null || facing != want) continue;
+                          int[] modes = c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
+                          if (modes != null) {
+                              for (int m : modes) {
+                                  if (m == 1) r[0] = true;
+                                  if (m == 2 && Build.VERSION.SDK_INT >= 33) r[1] = true;
+                              }
+                          }
+                          int[] ois = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
+                          if (ois != null) {
+                              for (int m : ois) {
+                                  if (m == 1) r[2] = true;
                               }
                           }
                       }
                   } catch (Exception ignored) { }
-                  return false;
+                  return r;
+              }
+
+              private void applyStabilization(Preview.Builder pb) {
+                  boolean[] cap = getStabCaps(lensFacing);
+                  Camera2Interop.Extender<Preview> ex = new Camera2Interop.Extender<Preview>(pb);
+                  if (stabMode == 2) {
+                      if (cap[1]) {
+                          ex.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, 2);
+                      } else if (cap[0]) {
+                          ex.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                                  CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON);
+                      }
+                      if (cap[2]) {
+                          ex.setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                                  CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
+                      }
+                  } else if (stabMode == 1 && cap[0]) {
+                      ex.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                              CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON);
+                  }
               }
 
               private void bindWithFade() {
@@ -874,16 +1048,10 @@ jobs:
 
                   CameraSelector selector = new CameraSelector.Builder().requireLensFacing(lensFacing).build();
                   int ar = (videoMode || ratio169) ? AspectRatio.RATIO_16_9 : AspectRatio.RATIO_4_3;
-                  boolean stab = videoMode && stabilization && isStabSupported(lensFacing);
                   float keepZoom = currentZoom;
 
                   Preview.Builder pb = new Preview.Builder().setTargetAspectRatio(ar);
-                  if (stab) {
-                      // stabilization flag goes into the shared camera session, so it also applies to recording
-                      new Camera2Interop.Extender<Preview>(pb).setCaptureRequestOption(
-                              CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                              CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON);
-                  }
+                  if (videoMode && stabMode > 0) applyStabilization(pb);
                   Preview preview = pb.build();
                   preview.setSurfaceProvider(viewFinder.getSurfaceProvider());
 
@@ -903,7 +1071,23 @@ jobs:
                                   .setFlashMode(captureFlash())
                                   .build();
                           videoCapture = null;
-                          camera = provider.bindToLifecycle(this, selector, preview, imageCapture);
+
+                          CameraSelector sel = selector;
+                          if (aiMode != ExtensionMode.NONE && extensionsManager != null) {
+                              try {
+                                  if (extensionsManager.isExtensionAvailable(selector, aiMode)) {
+                                      sel = extensionsManager.getExtensionEnabledCameraSelector(selector, aiMode);
+                                  }
+                              } catch (Exception ignored) { }
+                          }
+                          try {
+                              camera = provider.bindToLifecycle(this, sel, preview, imageCapture);
+                          } catch (Exception e1) {
+                              if (sel == selector) throw e1;
+                              provider.unbindAll();
+                              toast("AI mode isn't available here, using normal mode");
+                              camera = provider.bindToLifecycle(this, selector, preview, imageCapture);
+                          }
                       }
                   } catch (Exception e) {
                       toast("Can't start camera: " + e.getMessage());
@@ -1124,7 +1308,10 @@ jobs:
                   imageCapture.takePicture(o, mainExecutor, new ImageCapture.OnImageSavedCallback() {
                       @Override
                       public void onImageSaved(@NonNull ImageCapture.OutputFileResults r) {
-                          if (r.getSavedUri() != null) loadThumb(r.getSavedUri(), false);
+                          Uri u = r.getSavedUri();
+                          if (u == null) return;
+                          if (enhance) enhanceAsync(u);
+                          else loadThumb(u, false);
                       }
 
                       @Override
@@ -1132,6 +1319,151 @@ jobs:
                           toast("Photo error: " + e.getMessage());
                       }
                   });
+              }
+
+              // ------------------------------------------------ photo enhance (auto tone + saturation + sharpen)
+              private void enhanceAsync(final Uri uri) {
+                  toast("Enhancing...");
+                  ioExec.execute(() -> {
+                      try {
+                          enhanceImage(uri);
+                      } catch (Throwable t) {
+                          runOnUiThread(() -> toast("Enhance failed, original kept"));
+                      }
+                      runOnUiThread(() -> loadThumb(uri, false));
+                  });
+              }
+
+              private void enhanceImage(Uri uri) throws Exception {
+                  int ori;
+                  InputStream is0 = getContentResolver().openInputStream(uri);
+                  try {
+                      ori = new ExifInterface(is0).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                  } finally {
+                      is0.close();
+                  }
+
+                  BitmapFactory.Options bo = new BitmapFactory.Options();
+                  bo.inJustDecodeBounds = true;
+                  InputStream is1 = getContentResolver().openInputStream(uri);
+                  try {
+                      BitmapFactory.decodeStream(is1, null, bo);
+                  } finally {
+                      is1.close();
+                  }
+                  int sample = 1;
+                  int maxSide = Math.max(bo.outWidth, bo.outHeight);
+                  while (maxSide / sample > 4200) sample *= 2;
+
+                  BitmapFactory.Options o = new BitmapFactory.Options();
+                  o.inSampleSize = sample;
+                  o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                  Bitmap src;
+                  InputStream is2 = getContentResolver().openInputStream(uri);
+                  try {
+                      src = BitmapFactory.decodeStream(is2, null, o);
+                  } finally {
+                      is2.close();
+                  }
+                  if (src == null) return;
+
+                  int w = src.getWidth(), h = src.getHeight();
+
+                  // auto levels from a small copy
+                  int sw = 160, sh = Math.max(1, 160 * h / w);
+                  Bitmap small = Bitmap.createScaledBitmap(src, sw, sh, true);
+                  int[] px = new int[sw * sh];
+                  small.getPixels(px, 0, sw, 0, 0, sw, sh);
+                  if (small != src) small.recycle();
+                  int[] hist = new int[256];
+                  for (int p : px) {
+                      int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+                      hist[(r * 30 + g * 59 + b * 11) / 100]++;
+                  }
+                  int total = px.length, acc = 0, lo = 0, hi = 255;
+                  int tLo = total / 100, tHi = total - total / 200;
+                  for (int i = 0; i < 256; i++) {
+                      acc += hist[i];
+                      if (acc >= tLo) { lo = i; break; }
+                  }
+                  acc = 0;
+                  for (int i = 0; i < 256; i++) {
+                      acc += hist[i];
+                      if (acc >= tHi) { hi = i; break; }
+                  }
+                  float range = Math.max(hi - lo, 64);
+                  float s = Math.max(1f, Math.min(1.35f, 255f / range));
+                  float off = Math.max(-25f, Math.min(0f, -lo * s));
+
+                  ColorMatrix cm = new ColorMatrix();
+                  cm.setSaturation(1.12f);
+                  cm.postConcat(new ColorMatrix(new float[]{
+                          s, 0, 0, 0, off,
+                          0, s, 0, 0, off,
+                          0, 0, s, 0, off,
+                          0, 0, 0, 1, 0}));
+
+                  // apply tone + EXIF rotation in one pass
+                  Matrix m = new Matrix();
+                  int ow = w, oh = h;
+                  if (ori == ExifInterface.ORIENTATION_ROTATE_90) {
+                      m.postRotate(90); m.postTranslate(h, 0); ow = h; oh = w;
+                  } else if (ori == ExifInterface.ORIENTATION_ROTATE_180) {
+                      m.postRotate(180); m.postTranslate(w, h);
+                  } else if (ori == ExifInterface.ORIENTATION_ROTATE_270) {
+                      m.postRotate(270); m.postTranslate(0, w); ow = h; oh = w;
+                  }
+                  Bitmap out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888);
+                  Canvas canvas = new Canvas(out);
+                  Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+                  paint.setColorFilter(new ColorMatrixColorFilter(cm));
+                  canvas.drawBitmap(src, m, paint);
+                  src.recycle();
+
+                  Bitmap result = out;
+                  try {
+                      Bitmap sharp = sharpen(out);
+                      out.recycle();
+                      result = sharp;
+                  } catch (Throwable ignored) { }
+
+                  ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                  result.compress(Bitmap.CompressFormat.JPEG, 95, bos);
+                  result.recycle();
+                  byte[] data = bos.toByteArray();
+
+                  OutputStream os = getContentResolver().openOutputStream(uri, "wt");
+                  if (os != null) {
+                      try {
+                          os.write(data);
+                      } finally {
+                          os.close();
+                      }
+                  }
+              }
+
+              private Bitmap sharpen(Bitmap in) {
+                  RenderScript rs = RenderScript.create(this);
+                  try {
+                      Allocation a = Allocation.createFromBitmap(rs, in);
+                      Allocation o = Allocation.createTyped(rs, a.getType());
+                      ScriptIntrinsicConvolve3x3 sc = ScriptIntrinsicConvolve3x3.create(rs, Element.U8_4(rs));
+                      sc.setInput(a);
+                      float k = 0.3f;
+                      sc.setCoefficients(new float[]{
+                              0, -k, 0,
+                              -k, 1 + 4 * k, -k,
+                              0, -k, 0});
+                      sc.forEach(o);
+                      Bitmap res = Bitmap.createBitmap(in.getWidth(), in.getHeight(), Bitmap.Config.ARGB_8888);
+                      o.copyTo(res);
+                      a.destroy();
+                      o.destroy();
+                      sc.destroy();
+                      return res;
+                  } finally {
+                      rs.destroy();
+                  }
               }
 
               // ------------------------------------------------ video
