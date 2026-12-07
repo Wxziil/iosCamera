@@ -23,6 +23,11 @@ jobs:
         with:
           gradle-version: '8.2.1'
 
+      - name: Install Android SDK Platform 33
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-33" "build-tools;33.0.2"
+
       - name: Generate Android Project Files
         run: |
           mkdir -p app/src/main/java/com/example/ioscam
@@ -47,13 +52,14 @@ jobs:
 
           cat << 'EOF' > gradle.properties
           android.useAndroidX=true
+          android.suppressUnsupportedCompileSdk=33
           org.gradle.jvmargs=-Xmx2g
           EOF
 
           cat << 'EOF' > build.gradle
           buildscript {
               repositories { google(); mavenCentral() }
-              dependencies { classpath 'com.android.tools.build:gradle:8.1.1' }
+              dependencies { classpath 'com.android.tools.build:gradle:8.2.0' }
           }
           EOF
 
@@ -2133,9 +2139,6 @@ jobs:
               }
           }
           EOF
-
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses || true
 
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
