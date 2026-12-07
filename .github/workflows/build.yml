@@ -817,8 +817,6 @@ jobs:
           package com.example.ioscam;
 
           import android.Manifest;
-          import android.animation.ObjectAnimator;
-          import android.animation.ValueAnimator;
           import android.content.ContentValues;
           import android.content.Context;
           import android.content.Intent;
@@ -842,10 +840,6 @@ jobs:
           import android.os.Handler;
           import android.os.Looper;
           import android.provider.MediaStore;
-          import android.renderscript.Allocation;
-          import android.renderscript.Element;
-          import android.renderscript.RenderScript;
-          import android.renderscript.ScriptIntrinsicBlur;
           import android.util.Range;
           import android.util.SizeF;
           import android.view.GestureDetector;
@@ -864,6 +858,7 @@ jobs:
           import android.widget.SeekBar;
           import android.widget.TextView;
           import android.widget.Toast;
+
           import androidx.annotation.NonNull;
           import androidx.appcompat.app.AppCompatActivity;
           import androidx.camera.camera2.interop.Camera2CameraInfo;
@@ -895,8 +890,9 @@ jobs:
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
           import androidx.lifecycle.LiveData;
+
           import com.google.common.util.concurrent.ListenableFuture;
-          import java.io.ByteArrayOutputStream;
+
           import java.io.InputStream;
           import java.io.OutputStream;
           import java.text.SimpleDateFormat;
@@ -906,7 +902,6 @@ jobs:
           import java.util.List;
           import java.util.Locale;
           import java.util.Set;
-          import java.util.concurrent.Executor;
           import java.util.concurrent.ExecutorService;
           import java.util.concurrent.Executors;
           import java.util.concurrent.TimeUnit;
@@ -931,7 +926,7 @@ jobs:
               private Executor mainExecutor;
               private final ExecutorService ioExec = Executors.newSingleThreadExecutor();
               private final Handler uiHandler = new Handler(Looper.getMainLooper());
-              private Runnable hideRing, hideExposure;
+              private Runnable hideRing, hideExposure, recTick;
 
               private ProcessCameraProvider provider;
               private ExtensionsManager extensionsManager;
@@ -947,23 +942,19 @@ jobs:
               private boolean hasFlash = false;
               private boolean videoTorch = false;
               private boolean settingsDirty = false;
-              private int stabMode = 0;   // 0 off, 1 standard, 2 super (digital only)
+              private int stabMode = 0;
               private int aiMode = ExtensionMode.NONE;
-              private int procLevel = 0;  // 0 off, 1 standard, 2 super AI
-              private int photoFlash = 1; // 0 off, 1 auto, 2 on
+              private int procLevel = 0;
+              private int photoFlash = 1;
               private int lensFacing = CameraSelector.LENS_FACING_BACK;
 
-              // exposure (brightness) slider
               private int expLower = 0, expUpper = 0, exposureIdx = 0;
 
-              // separate ultra-wide camera (0.5x), if the phone exposes it
               private String ultraCamId = null;
               private boolean ultraMode = false;
 
-              // currentZoom is always the DISPLAYED zoom (0.5 on ultra-wide, 1.0 on main, ...)
               private float currentZoom = 1f, minZoom = 1f, maxZoom = 1f;
               private ValueAnimator zoomAnimator, shutterAnimator;
-              private ObjectAnimator pulse;
               private final List<Float> levels = new ArrayList<>();
               private final List<TextView> pills = new ArrayList<>();
               private int selectedPill = -1;
@@ -972,39 +963,29 @@ jobs:
 
               private Uri lastUri;
               private boolean lastIsVideo;
+              private long recStartMs;
+              private Toast lastToast;
 
               private final SeekBar.OnSeekBarChangeListener exposureListener = new SeekBar.OnSeekBarChangeListener() {
                   @Override
                   public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
                       if (!fromUser || camera == null) return;
                       exposureIdx = expLower + p;
-                      try {
-                          camera.getCameraControl().setExposureCompensationIndex(exposureIdx);
-                      } catch (Exception ignored) { }
+                      try { camera.getCameraControl().setExposureCompensationIndex(exposureIdx); } catch (Exception ignored) { }
                       scheduleHideExposure();
                   }
-
-                  @Override
-                  public void onStartTrackingTouch(SeekBar sb) {
+                  @Override public void onStartTrackingTouch(SeekBar sb) {
                       uiHandler.removeCallbacks(hideExposure);
                       exposureBar.animate().cancel();
                       exposureBar.setAlpha(1f);
                   }
-
-                  @Override
-                  public void onStopTrackingTouch(SeekBar sb) {
-                      scheduleHideExposure();
-                  }
+                  @Override public void onStopTrackingTouch(SeekBar sb) { scheduleHideExposure(); }
               };
 
-              // ------------------------------------------------ language
               @Override
               protected void attachBaseContext(Context base) {
                   String lang = base.getSharedPreferences("cam", MODE_PRIVATE).getString("lang", "");
-                  if (lang.isEmpty()) {
-                      super.attachBaseContext(base);
-                      return;
-                  }
+                  if (lang.isEmpty()) { super.attachBaseContext(base); return; }
                   Locale loc = new Locale(lang);
                   Locale.setDefault(loc);
                   Configuration cfg = new Configuration(base.getResources().getConfiguration());
@@ -1081,12 +1062,10 @@ jobs:
                   setupClicks();
                   updateModeUi();
                   ensurePermissions();
+                  loadLastMediaThumb();
               }
 
-              // ------------------------------------------------ layout
-              private int dp(float v) {
-                  return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
-              }
+              private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
               private void applyLayout() {
                   int w = root.getWidth(), h = root.getHeight();
@@ -1113,14 +1092,10 @@ jobs:
                   exposureBar.setLayoutParams(ep);
               }
 
-              // ------------------------------------------------ clicks
               private void setupClicks() {
                   tvPhoto.setOnClickListener(v -> setMode(false));
                   tvVideo.setOnClickListener(v -> setMode(true));
-
-                  shutter.setOnClickListener(v -> {
-                      if (videoMode) toggleRecording(); else takePhoto();
-                  });
+                  shutter.setOnClickListener(v -> { if (videoMode) toggleRecording(); else takePhoto(); });
 
                   btnFlip.setOnClickListener(v -> {
                       if (recording || provider == null) return;
@@ -1143,15 +1118,12 @@ jobs:
                   });
 
                   btnFlash.setOnClickListener(v -> onFlashClick());
-
                   btnSettings.setOnClickListener(v -> { if (!recording) openSettings(); });
                   findViewById(R.id.btnCloseSettings).setOnClickListener(v -> closeSettings());
-
                   btnGallery.setOnClickListener(v -> openGallery());
 
                   scaleDetector = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                      @Override
-                      public boolean onScale(ScaleGestureDetector d) {
+                      @Override public boolean onScale(ScaleGestureDetector d) {
                           if (camera == null) return false;
                           if (zoomAnimator != null) zoomAnimator.cancel();
                           float z = Math.max(zoomLo(), Math.min(zoomHi(), currentZoom * d.getScaleFactor()));
@@ -1163,15 +1135,13 @@ jobs:
                   });
 
                   gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-                      @Override
-                      public boolean onSingleTapConfirmed(MotionEvent e) {
+                      @Override public boolean onSingleTapConfirmed(MotionEvent e) {
                           onTapFocus(e.getX(), e.getY());
                           return true;
                       }
                   });
 
                   exposureSeek.setOnSeekBarChangeListener(exposureListener);
-
                   viewFinder.setOnTouchListener((v, e) -> {
                       scaleDetector.onTouchEvent(e);
                       gestureDetector.onTouchEvent(e);
@@ -1179,15 +1149,13 @@ jobs:
                   });
               }
 
-              // ------------------------------------------------ tap to focus + brightness
               private void onTapFocus(float x, float y) {
                   if (camera == null) return;
                   try {
                       MeteringPoint pt = viewFinder.getMeteringPointFactory().createPoint(x, y);
                       FocusMeteringAction action = new FocusMeteringAction.Builder(pt,
                               FocusMeteringAction.FLAG_AF | FocusMeteringAction.FLAG_AE)
-                              .setAutoCancelDuration(4, TimeUnit.SECONDS)
-                              .build();
+                              .setAutoCancelDuration(4, TimeUnit.SECONDS).build();
                       camera.getCameraControl().startFocusAndMetering(action);
                   } catch (Exception ignored) { }
                   showFocusRing(x, y);
@@ -1221,9 +1189,7 @@ jobs:
                       exposureSeek.setMax(expUpper - expLower);
                       exposureSeek.setProgress(exposureIdx - expLower);
                       exposureSeek.setOnSeekBarChangeListener(exposureListener);
-                  } catch (Exception e) {
-                      return;
-                  }
+                  } catch (Exception e) { return; }
                   uiHandler.removeCallbacks(hideExposure);
                   exposureBar.animate().cancel();
                   if (exposureBar.getVisibility() != View.VISIBLE) {
@@ -1249,7 +1215,6 @@ jobs:
                   } catch (Exception ignored) { }
               }
 
-              // ------------------------------------------------ settings
               private void buildRadio(LinearLayout parent, String[] names, final int[] vals, int selected, final IntCb cb) {
                   parent.removeAllViews();
                   RadioGroup g = new RadioGroup(this);
@@ -1273,7 +1238,6 @@ jobs:
               }
 
               private void setupSettings() {
-                  // language
                   boolean isRu = "ru".equals(getResources().getConfiguration().getLocales().get(0).getLanguage());
                   buildRadio((LinearLayout) findViewById(R.id.langOptions),
                           new String[]{"English", "Русский"}, new int[]{0, 1}, isRu ? 1 : 0, val -> {
@@ -1281,7 +1245,6 @@ jobs:
                               recreate();
                           });
 
-                  // zoom buttons
                   LinearLayout opts = findViewById(R.id.zoomOptions);
                   for (float l : EXTRA_LEVELS) {
                       final float lv = l;
@@ -1299,7 +1262,6 @@ jobs:
                       opts.addView(cb);
                   }
 
-                  // digital stabilization
                   buildRadio((LinearLayout) findViewById(R.id.stabOptions),
                           new String[]{getString(R.string.off), getString(R.string.stab_std), getString(R.string.stab_super)},
                           new int[]{0, 1, 2}, stabMode, val -> {
@@ -1307,16 +1269,14 @@ jobs:
                               prefs.edit().putInt("stabMode", val).apply();
                               settingsDirty = true;
                               boolean[] cap = getStabCaps(lensFacing);
-                              if (val == 1 && !cap[0]) {
-                                  toast(getString(R.string.t_stab_std_unsup));
-                              } else if (val == 2) {
+                              if (val == 1 && !cap[0]) toast(getString(R.string.t_stab_std_unsup));
+                              else if (val == 2) {
                                   if (cap[1]) toast(getString(R.string.t_stab_super_on));
                                   else if (cap[0]) toast(getString(R.string.t_stab_super_fb));
                                   else toast(getString(R.string.t_stab_none));
                               }
                           });
 
-                  // photo processing
                   buildRadio((LinearLayout) findViewById(R.id.procOptions),
                           new String[]{getString(R.string.off), getString(R.string.proc_std), getString(R.string.proc_super)},
                           new int[]{0, 1, 2}, procLevel, val -> {
@@ -1364,8 +1324,7 @@ jobs:
                           Integer facing = c.get(CameraCharacteristics.LENS_FACING);
                           float[] f = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
                           SizeF s = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
-                          String fac = facing == null ? "?"
-                                  : (facing == CameraCharacteristics.LENS_FACING_BACK ? "back"
+                          String fac = facing == null ? "?" : (facing == CameraCharacteristics.LENS_FACING_BACK ? "back"
                                   : (facing == CameraCharacteristics.LENS_FACING_FRONT ? "front" : "ext"));
                           sb.append("ID ").append(id).append(": ").append(fac);
                           if (f != null && f.length > 0 && s != null && s.getWidth() > 0) {
@@ -1382,15 +1341,12 @@ jobs:
                           }
                           sb.append("\n");
                       }
-                  } catch (Exception e) {
-                      sb.append("error: ").append(e.getMessage()).append("\n");
-                  }
+                  } catch (Exception e) { sb.append("error: ").append(e.getMessage()).append("\n"); }
                   sb.append("CameraX: ");
                   if (provider != null) {
                       try {
-                          for (CameraInfo ci : provider.getAvailableCameraInfos()) {
+                          for (CameraInfo ci : provider.getAvailableCameraInfos())
                               sb.append(Camera2CameraInfo.from(ci).getCameraId()).append(' ');
-                          }
                       } catch (Throwable ignored) { }
                   }
                   sb.append("\nUltra-wide: ").append(ultraCamId == null ? "not found" : "ID " + ultraCamId);
@@ -1425,7 +1381,6 @@ jobs:
                   else super.onBackPressed();
               }
 
-              // ------------------------------------------------ permissions
               private boolean has(String p) {
                   return ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED;
               }
@@ -1449,35 +1404,22 @@ jobs:
                   }
               }
 
-              // ------------------------------------------------ camera
               private void startCamera() {
                   if (provider != null) { bindUseCases(); return; }
                   final ListenableFuture<ProcessCameraProvider> f = ProcessCameraProvider.getInstance(this);
                   f.addListener(() -> {
-                      try {
-                          provider = f.get();
-                      } catch (Exception e) {
-                          toast(getString(R.string.t_cam_error, String.valueOf(e.getMessage())));
-                          return;
-                      }
+                      try { provider = f.get(); }
+                      catch (Exception e) { toast(getString(R.string.t_cam_error, String.valueOf(e.getMessage()))); return; }
                       try {
                           final ListenableFuture<ExtensionsManager> ef = ExtensionsManager.getInstanceAsync(this, provider);
                           ef.addListener(() -> {
-                              try {
-                                  extensionsManager = ef.get();
-                              } catch (Exception e) {
-                                  extensionsManager = null;
-                              }
+                              try { extensionsManager = ef.get(); } catch (Exception e) { extensionsManager = null; }
                               bindUseCases();
                           }, mainExecutor);
-                      } catch (Exception e) {
-                          extensionsManager = null;
-                          bindUseCases();
-                      }
+                      } catch (Exception e) { extensionsManager = null; bindUseCases(); }
                   }, mainExecutor);
               }
 
-              // returns {standard digital supported, super (preview) digital supported}
               private boolean[] getStabCaps(int lens) {
                   boolean[] r = new boolean[2];
                   try {
@@ -1489,22 +1431,19 @@ jobs:
                           Integer facing = c.get(CameraCharacteristics.LENS_FACING);
                           if (facing == null || facing != want) continue;
                           int[] modes = c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
-                          if (modes != null) {
-                              for (int m : modes) {
-                                  if (m == 1) r[0] = true;
-                                  if (m == 2 && Build.VERSION.SDK_INT >= 33) r[1] = true;
-                              }
+                          if (modes != null) for (int m : modes) {
+                              if (m == 1) r[0] = true;
+                              if (m == 2 && Build.VERSION.SDK_INT >= 33) r[1] = true;
                           }
                       }
                   } catch (Exception ignored) { }
                   return r;
               }
 
-              // digital (electronic) stabilization only, optical is explicitly turned off
               private void applyStabilization(Preview.Builder pb) {
                   boolean[] cap = getStabCaps(lensFacing);
                   int mode = 0;
-                  if (stabMode == 2 && cap[1]) mode = 2;
+                  if (stabMode == 2 && cap[1] && Build.VERSION.SDK_INT >= 33) mode = 2;
                   else if (cap[0]) mode = 1;
                   if (mode == 0) return;
                   Camera2Interop.Extender<Preview> ex = new Camera2Interop.Extender<Preview>(pb);
@@ -1513,7 +1452,6 @@ jobs:
                           CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF);
               }
 
-              // ------------------------------------------------ ultra-wide (0.5x) detection
               private float equivFocal(Camera2CameraInfo ci) {
                   float[] f = ci.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
                   SizeF s = ci.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
@@ -1535,17 +1473,11 @@ jobs:
                           Camera2CameraInfo c2 = Camera2CameraInfo.from(ci);
                           String id = c2.getCameraId();
                           Integer facing = c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING);
-                          if (id.equals(mainId) || facing == null
-                                  || facing != CameraCharacteristics.LENS_FACING_BACK) continue;
+                          if (id.equals(mainId) || facing == null || facing != CameraCharacteristics.LENS_FACING_BACK) continue;
                           float eq = equivFocal(c2);
-                          if (eq > 0f && eq < mainEq * 0.8f && eq < best) {
-                              best = eq;
-                              ultraCamId = id;
-                          }
+                          if (eq > 0f && eq < mainEq * 0.8f && eq < best) { best = eq; ultraCamId = id; }
                       }
-                  } catch (Throwable ignored) {
-                      ultraCamId = null;
-                  }
+                  } catch (Throwable ignored) { ultraCamId = null; }
               }
 
               @SuppressWarnings({"unchecked", "rawtypes"})
@@ -1556,15 +1488,12 @@ jobs:
                           .addCameraFilter(cams -> {
                               List out = new ArrayList();
                               for (Object o : cams) {
-                                  CameraInfo ci = (o instanceof CameraInfo)
-                                          ? (CameraInfo) o : ((Camera) o).getCameraInfo();
-                                  try {
-                                      if (Camera2CameraInfo.from(ci).getCameraId().equals(id)) out.add(o);
-                                  } catch (Throwable ignored) { }
+                                  CameraInfo ci = (o instanceof CameraInfo) ? (CameraInfo) o : ((Camera) o).getCameraInfo();
+                                  try { if (Camera2CameraInfo.from(ci).getCameraId().equals(id)) out.add(o); }
+                                  catch (Throwable ignored) { }
                               }
                               return out;
-                          })
-                          .build();
+                          }).build();
               }
 
               private void bindWithFade() {
@@ -1607,13 +1536,11 @@ jobs:
                                   .setFlashMode(captureFlash())
                                   .build();
                           videoCapture = null;
-
                           CameraSelector sel = baseSel;
                           if (!ultraMode && aiMode != ExtensionMode.NONE && extensionsManager != null) {
                               try {
-                                  if (extensionsManager.isExtensionAvailable(selector, aiMode)) {
+                                  if (extensionsManager.isExtensionAvailable(selector, aiMode))
                                       sel = extensionsManager.getExtensionEnabledCameraSelector(selector, aiMode);
-                                  }
                               } catch (Exception ignored) { }
                           }
                           try {
@@ -1627,9 +1554,7 @@ jobs:
                       }
                   } catch (Exception e) {
                       if (ultraMode) {
-                          ultraMode = false;
-                          ultraCamId = null;
-                          currentZoom = 1f;
+                          ultraMode = false; ultraCamId = null; currentZoom = 1f;
                           toast(getString(R.string.t_ultra_fail));
                           bindUseCases();
                           return;
@@ -1639,7 +1564,6 @@ jobs:
                   }
 
                   if (!ultraMode) detectUltra();
-
                   hasFlash = camera.getCameraInfo().hasFlashUnit();
                   if (videoMode) camera.getCameraControl().enableTorch(hasFlash && videoTorch);
                   updateFlashUi();
@@ -1648,13 +1572,9 @@ jobs:
                   ZoomState zs = zoomLive.getValue();
                   if (zs != null) {
                       float keepRatio = ultraMode ? keepZoom * 2f : keepZoom;
-                      if (keepRatio != 1f && keepRatio >= zs.getMinZoomRatio() && keepRatio <= zs.getMaxZoomRatio()) {
+                      if (keepRatio != 1f && keepRatio >= zs.getMinZoomRatio() && keepRatio <= zs.getMaxZoomRatio())
                           camera.getCameraControl().setZoomRatio(keepRatio);
-                      }
-                      if (!ultraMode) {
-                          minZoom = zs.getMinZoomRatio();
-                          maxZoom = zs.getMaxZoomRatio();
-                      }
+                      if (!ultraMode) { minZoom = zs.getMinZoomRatio(); maxZoom = zs.getMaxZoomRatio(); }
                   }
                   if (!ultraMode) rebuildPills();
                   updatePills(currentZoom);
@@ -1666,10 +1586,7 @@ jobs:
                   if (s == null) return;
                   boolean animating = zoomAnimator != null && zoomAnimator.isRunning();
                   if (ultraMode) {
-                      if (!animating) {
-                          currentZoom = s.getZoomRatio() * 0.5f;
-                          updatePills(currentZoom);
-                      }
+                      if (!animating) { currentZoom = s.getZoomRatio() * 0.5f; updatePills(currentZoom); }
                       return;
                   }
                   if (!animating) currentZoom = s.getZoomRatio();
@@ -1682,9 +1599,7 @@ jobs:
                   if (!animating) updatePills(currentZoom);
               }
 
-              // ------------------------------------------------ zoom pills + animation
               private float zoomLo() { return ultraMode ? 0.5f : minZoom; }
-
               private float zoomHi() { return ultraMode ? 1f : maxZoom; }
 
               private void setCamZoom(float disp) {
@@ -1705,16 +1620,11 @@ jobs:
 
                   List<Float> all = new ArrayList<>();
                   all.add(1f);
-                  for (float l : EXTRA_LEVELS) {
-                      if (prefs.getBoolean("z_" + l, l == 0.5f || l == 2f)) all.add(l);
-                  }
+                  for (float l : EXTRA_LEVELS) if (prefs.getBoolean("z_" + l, l == 0.5f || l == 2f)) all.add(l);
                   Collections.sort(all);
                   for (final float l : all) {
-                      if (l < 1f) {
-                          if (ultraCamId == null && l < minZoom - 0.01f) continue;
-                      } else if (l != 1f && l > maxZoom + 0.01f) {
-                          continue;
-                      }
+                      if (l < 1f) { if (ultraCamId == null && l < minZoom - 0.01f) continue; }
+                      else if (l != 1f && l > maxZoom + 0.01f) continue;
                       TextView t = new TextView(this);
                       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(38), dp(38));
                       lp.setMargins(dp(4), 0, dp(4), 0);
@@ -1733,13 +1643,10 @@ jobs:
               private void updatePills(float cur) {
                   if (pills.isEmpty()) return;
                   int sel = 0;
-                  for (int i = 0; i < levels.size(); i++) {
-                      if (levels.get(i) <= cur + 0.02f) sel = i;
-                  }
+                  for (int i = 0; i < levels.size(); i++) if (levels.get(i) <= cur + 0.02f) sel = i;
                   for (int i = 0; i < pills.size(); i++) {
                       TextView t = pills.get(i);
-                      if (i == sel) t.setText(fmt(cur) + "x");
-                      else t.setText(fmt(levels.get(i)));
+                      if (i == sel) t.setText(fmt(cur) + "x"); else t.setText(fmt(levels.get(i)));
                   }
                   if (sel != selectedPill) {
                       for (int i = 0; i < pills.size(); i++) {
@@ -1753,19 +1660,15 @@ jobs:
                   }
               }
 
-              // switch between main and ultra-wide camera (can't be smooth, so it fades)
               private void switchLens(boolean ultra, final float target) {
                   if (recording) { toast(getString(R.string.t_no_switch)); return; }
                   if (zoomAnimator != null) zoomAnimator.cancel();
                   ultraMode = ultra;
                   currentZoom = ultra ? 0.5f : 1f;
                   bindWithFade();
-                  if (!ultra && target > 1.01f) {
-                      root.postDelayed(() -> animateZoom(target), 450);
-                  }
+                  if (!ultra && target > 1.01f) root.postDelayed(() -> animateZoom(target), 450);
               }
 
-              // smooth "iPhone-like" zoom: real camera zoom each frame, so it IS recorded in video
               private void animateZoom(float requested) {
                   if (camera == null) return;
                   if (!ultraMode && ultraCamId != null && requested < 0.99f) { switchLens(true, requested); return; }
@@ -1789,7 +1692,6 @@ jobs:
                   zoomAnimator.start();
               }
 
-              // ------------------------------------------------ mode / UI state
               private void setMode(boolean video) {
                   if (recording || video == videoMode) return;
                   videoMode = video;
@@ -1844,14 +1746,10 @@ jobs:
                   }
               }
 
-              // ------------------------------------------------ shutter animations
               private void animateShutterColor(int to) {
                   ValueAnimator a = ValueAnimator.ofArgb(shutterColor, to);
                   a.setDuration(250);
-                  a.addUpdateListener(v -> {
-                      shutterColor = (Integer) v.getAnimatedValue();
-                      innerDrawable.setColor(shutterColor);
-                  });
+                  a.addUpdateListener(v -> { shutterColor = (Integer) v.getAnimatedValue(); innerDrawable.setColor(shutterColor); });
                   a.start();
               }
 
@@ -1884,7 +1782,6 @@ jobs:
                                   .withEndAction(() -> flashOverlay.setVisibility(View.GONE)).start()).start();
               }
 
-              // ------------------------------------------------ photo
               private void takePhoto() {
                   if (imageCapture == null) return;
                   playPhotoAnim();
@@ -1901,4 +1798,353 @@ jobs:
                       public void onImageSaved(@NonNull ImageCapture.OutputFileResults r) {
                           Uri u = r.getSavedUri();
                           if (u == null) return;
-                          i
+                          lastUri = u;
+                          lastIsVideo = false;
+                          refreshGalleryThumb(u, false);
+                          if (procLevel > 0) {
+                              toast(getString(R.string.t_processing));
+                              processAndSavePhoto(u);
+                          }
+                      }
+                      @Override
+                      public void onError(@NonNull ImageCaptureException e) {
+                          toast(getString(R.string.t_photo_error, String.valueOf(e.getMessage())));
+                      }
+                  });
+              }
+
+              private void processAndSavePhoto(Uri uri) {
+                  ioExec.execute(() -> {
+                      Bitmap bmp = null;
+                      try {
+                          int rot = 0;
+                          try (InputStream ex = getContentResolver().openInputStream(uri)) {
+                              if (ex != null) {
+                                  ExifInterface eif = new ExifInterface(ex);
+                                  int o = eif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                                  if (o == ExifInterface.ORIENTATION_ROTATE_90) rot = 90;
+                                  else if (o == ExifInterface.ORIENTATION_ROTATE_180) rot = 180;
+                                  else if (o == ExifInterface.ORIENTATION_ROTATE_270) rot = 270;
+                              }
+                          }
+
+                          BitmapFactory.Options opts = new BitmapFactory.Options();
+                          opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                          try (InputStream in = getContentResolver().openInputStream(uri)) {
+                              bmp = BitmapFactory.decodeStream(in, null, opts);
+                          }
+                          if (bmp == null) throw new Exception("decode failed");
+
+                          if (rot != 0) {
+                              Matrix m = new Matrix();
+                              m.postRotate(rot);
+                              Bitmap rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+                              if (rotated != bmp) { bmp.recycle(); bmp = rotated; }
+                          }
+
+                          Bitmap processed = processBitmap(bmp, procLevel);
+                          bmp.recycle();
+                          bmp = processed;
+
+                          try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                              if (out == null) throw new Exception("out null");
+                              processed.compress(Bitmap.CompressFormat.JPEG, 95, out);
+                          }
+                          processed.recycle();
+                      } catch (Exception e) {
+                          if (bmp != null) bmp.recycle();
+                          uiHandler.post(() -> toast(getString(R.string.t_proc_fail)));
+                          return;
+                      }
+                      uiHandler.post(() -> {
+                          refreshGalleryThumb(uri, false);
+                          toast("✓");
+                      });
+                  });
+              }
+
+              private Bitmap processBitmap(Bitmap src, int level) {
+                  int w = src.getWidth(), h = src.getHeight();
+                  if (level >= 2 && (long) w * h > 12_000_000L) {
+                      float s = (float) Math.sqrt(12_000_000.0 / ((double) w * h));
+                      int nw = Math.max(1, Math.round(w * s));
+                      int nh = Math.max(1, Math.round(h * s));
+                      Bitmap scaled = Bitmap.createScaledBitmap(src, nw, nh, true);
+                      if (scaled != src) src.recycle();
+                      src = scaled;
+                      w = nw; h = nh;
+                  }
+
+                  Bitmap out = src.copy(Bitmap.Config.ARGB_8888, true);
+                  if (level <= 0) return out;
+
+                  int radius = level >= 2 ? 2 : 1;
+                  Bitmap blur = boxBlur(out, radius);
+
+                  int[] px = new int[w * h];
+                  int[] bp = new int[w * h];
+                  out.getPixels(px, 0, w, 0, 0, w, h);
+                  blur.getPixels(bp, 0, w, 0, 0, w, h);
+                  blur.recycle();
+
+                  float amount = level >= 2 ? 1.2f : 0.5f;
+                  float sat = level >= 2 ? 1.15f : 1.05f;
+                  float gamma = level >= 2 ? 1.08f : 1.0f;
+
+                  for (int i = 0; i < px.length; i++) {
+                      int p = px[i];
+                      int a = p >>> 24;
+                      int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                      int q = bp[i];
+                      int br = (q >> 16) & 0xFF, bg = (q >> 8) & 0xFF, bb = q & 0xFF;
+                      r = clamp((int) (r + amount * (r - br)));
+                      g = clamp((int) (g + amount * (g - bg)));
+                      b = clamp((int) (b + amount * (b - bb)));
+                      int gray = (r + g + b) / 3;
+                      r = clamp((int) (gray + (r - gray) * sat));
+                      g = clamp((int) (gray + (g - gray) * sat));
+                      b = clamp((int) (gray + (b - gray) * sat));
+                      if (gamma != 1.0f) {
+                          r = clamp((int) (255 * Math.pow(r / 255.0, 1.0 / gamma)));
+                          g = clamp((int) (255 * Math.pow(g / 255.0, 1.0 / gamma)));
+                          b = clamp((int) (255 * Math.pow(b / 255.0, 1.0 / gamma)));
+                      }
+                      px[i] = (a << 24) | (r << 16) | (g << 8) | b;
+                  }
+                  out.setPixels(px, 0, w, 0, 0, w, h);
+                  return out;
+              }
+
+              private Bitmap boxBlur(Bitmap src, int radius) {
+                  int w = src.getWidth(), h = src.getHeight();
+                  Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                  int[] in = new int[w * h];
+                  int[] tmp = new int[w * h];
+                  int[] outArr = new int[w * h];
+                  src.getPixels(in, 0, w, 0, 0, w, h);
+                  int d = radius * 2 + 1;
+
+                  for (int y = 0; y < h; y++) {
+                      long sa = 0, sr = 0, sg = 0, sb = 0;
+                      for (int x = -radius; x <= radius; x++) {
+                          int xx = Math.min(w - 1, Math.max(0, x));
+                          int p = in[y * w + xx];
+                          sa += (p >>> 24); sr += (p >> 16) & 0xFF; sg += (p >> 8) & 0xFF; sb += p & 0xFF;
+                      }
+                      for (int x = 0; x < w; x++) {
+                          tmp[y * w + x] = ((int) (sa / d) << 24) | ((int) (sr / d) << 16) | ((int) (sg / d) << 8) | (int) (sb / d);
+                          int rx = Math.max(0, x - radius), ax = Math.min(w - 1, x + radius + 1);
+                          int pr = in[y * w + rx], pa = in[y * w + ax];
+                          sa += (pa >>> 24) - (pr >>> 24);
+                          sr += ((pa >> 16) & 0xFF) - ((pr >> 16) & 0xFF);
+                          sg += ((pa >> 8) & 0xFF) - ((pr >> 8) & 0xFF);
+                          sb += (pa & 0xFF) - (pr & 0xFF);
+                      }
+                  }
+                  for (int x = 0; x < w; x++) {
+                      long sa = 0, sr = 0, sg = 0, sb = 0;
+                      for (int y = -radius; y <= radius; y++) {
+                          int yy = Math.min(h - 1, Math.max(0, y));
+                          int p = tmp[yy * w + x];
+                          sa += (p >>> 24); sr += (p >> 16) & 0xFF; sg += (p >> 8) & 0xFF; sb += p & 0xFF;
+                      }
+                      for (int y = 0; y < h; y++) {
+                          outArr[y * w + x] = ((int) (sa / d) << 24) | ((int) (sr / d) << 16) | ((int) (sg / d) << 8) | (int) (sb / d);
+                          int ry = Math.max(0, y - radius), ay = Math.min(h - 1, y + radius + 1);
+                          int pr = tmp[ry * w + x], pa = tmp[ay * w + x];
+                          sa += (pa >>> 24) - (pr >>> 24);
+                          sr += ((pa >> 16) & 0xFF) - ((pr >> 16) & 0xFF);
+                          sg += ((pa >> 8) & 0xFF) - ((pr >> 8) & 0xFF);
+                          sb += (pa & 0xFF) - (pr & 0xFF);
+                      }
+                  }
+                  out.setPixels(outArr, 0, w, 0, 0, w, h);
+                  return out;
+              }
+
+              private static int clamp(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
+
+              private void toggleRecording() { if (recording) stopRecording(); else startRecording(); }
+
+              private void startRecording() {
+                  if (videoCapture == null) return;
+                  if (!has(Manifest.permission.RECORD_AUDIO)) {
+                      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
+                      return;
+                  }
+                  String name = "VID_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+                  ContentValues cv = new ContentValues();
+                  cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                  cv.put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4");
+                  if (Build.VERSION.SDK_INT > Build.VERSION_CODES.P)
+                      cv.put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/iOSCam");
+                  MediaStoreOutputOptions opt = new MediaStoreOutputOptions.Builder(
+                          getContentResolver(), MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+                          .setContentValues(cv).build();
+
+                  PendingRecording pr = videoCapture.getOutput()
+                          .prepareRecording(this, opt)
+                          .withAudioEnabled();
+
+                  recording = true;
+                  animateShutterMorph(true);
+                  recStartMs = System.currentTimeMillis();
+
+                  activeRecording = pr.start(mainExecutor, event -> {
+                      if (event instanceof VideoRecordEvent.Start) {
+                          recTimer.setVisibility(View.VISIBLE);
+                          recTimer.setText("00:00");
+                          recTick = new Runnable() {
+                              @Override public void run() {
+                                  long s = (System.currentTimeMillis() - recStartMs) / 1000;
+                                  recTimer.setText(String.format(Locale.US, "%02d:%02d", s / 60, s % 60));
+                                  if (recording) uiHandler.postDelayed(this, 500);
+                              }
+                          };
+                          uiHandler.post(recTick);
+                      } else if (event instanceof VideoRecordEvent.Finalize) {
+                          recording = false;
+                          uiHandler.removeCallbacks(recTick);
+                          recTimer.setVisibility(View.GONE);
+                          animateShutterMorph(false);
+                          VideoRecordEvent.Finalize fin = (VideoRecordEvent.Finalize) event;
+                          if (!fin.hasError()) {
+                              Uri u = fin.getOutputResults().getOutputUri();
+                              if (u != null) {
+                                  lastUri = u;
+                                  lastIsVideo = true;
+                                  refreshGalleryThumb(u, true);
+                              }
+                          } else {
+                              toast(getString(R.string.t_rec_error, String.valueOf(fin.getError())));
+                          }
+                      }
+                  });
+              }
+
+              private void stopRecording() {
+                  if (activeRecording != null) {
+                      try { activeRecording.stop(); } catch (Exception ignored) { }
+                      activeRecording = null;
+                  }
+              }
+
+              private void openGallery() {
+                  try {
+                      Intent i;
+                      if (lastUri != null) {
+                          i = new Intent(Intent.ACTION_VIEW);
+                          i.setDataAndType(lastUri, lastIsVideo ? "video/*" : "image/*");
+                      } else {
+                          i = new Intent(Intent.ACTION_VIEW);
+                          i.setType("image/*");
+                          i.setData(MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+                      }
+                      i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      startActivity(i);
+                  } catch (Exception e) {
+                      toast(getString(R.string.t_no_gallery));
+                  }
+              }
+
+              private void refreshGalleryThumb(Uri uri, boolean isVideo) {
+                  if (uri == null) return;
+                  ioExec.execute(() -> {
+                      Bitmap bmp = null;
+                      try {
+                          if (isVideo) {
+                              MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                              try {
+                                  mmr.setDataSource(this, uri);
+                                  bmp = mmr.getFrameAtTime(0);
+                              } finally { mmr.release(); }
+                          } else {
+                              BitmapFactory.Options opt = new BitmapFactory.Options();
+                              opt.inSampleSize = 4;
+                              try (InputStream in = getContentResolver().openInputStream(uri)) {
+                                  bmp = BitmapFactory.decodeStream(in, null, opt);
+                              }
+                          }
+                      } catch (Exception ignored) { }
+                      final Bitmap fb = bmp;
+                      if (fb != null) uiHandler.post(() -> {
+                          btnGallery.setPadding(0, 0, 0, 0);
+                          btnGallery.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                          btnGallery.setImageBitmap(fb);
+                      });
+                  });
+              }
+
+              private void loadLastMediaThumb() {
+                  ioExec.execute(() -> {
+                      Uri found = null;
+                      boolean isVideo = false;
+                      try {
+                          long newest = 0;
+                          try (android.database.Cursor c = getContentResolver().query(
+                                  MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                  new String[]{MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_ADDED},
+                                  null, null, MediaStore.Images.Media.DATE_ADDED + " DESC LIMIT 1")) {
+                              if (c != null && c.moveToFirst()) {
+                                  newest = c.getLong(1);
+                                  long id = c.getLong(0);
+                                  found = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, String.valueOf(id));
+                                  isVideo = false;
+                              }
+                          }
+                          try (android.database.Cursor c = getContentResolver().query(
+                                  MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                                  new String[]{MediaStore.Video.Media._ID, MediaStore.Video.Media.DATE_ADDED},
+                                  null, null, MediaStore.Video.Media.DATE_ADDED + " DESC LIMIT 1")) {
+                              if (c != null && c.moveToFirst()) {
+                                  long date = c.getLong(1);
+                                  if (date > newest) {
+                                      long id = c.getLong(0);
+                                      found = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, String.valueOf(id));
+                                      isVideo = true;
+                                  }
+                              }
+                          }
+                      } catch (Exception ignored) { }
+                      if (found != null) {
+                          final Uri f = found;
+                          final boolean v = isVideo;
+                          uiHandler.post(() -> { lastUri = f; lastIsVideo = v; refreshGalleryThumb(f, v); });
+                      }
+                  });
+              }
+
+              @Override
+              protected void onDestroy() {
+                  super.onDestroy();
+                  if (activeRecording != null) {
+                      try { activeRecording.stop(); } catch (Exception ignored) { }
+                      activeRecording = null;
+                  }
+                  if (zoomLive != null) zoomLive.removeObservers(this);
+                  if (provider != null) provider.unbindAll();
+                  uiHandler.removeCallbacksAndMessages(null);
+              }
+
+              private void toast(String msg) {
+                  if (lastToast != null) lastToast.cancel();
+                  lastToast = Toast.makeText(this, msg, Toast.LENGTH_SHORT);
+                  lastToast.show();
+              }
+          }
+          EOF
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: List APK output
+        run: ls -R ./app/build/outputs/apk/ || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-cam-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
