@@ -42,7 +42,7 @@ jobs:
           include ':app'
           EOF
 
-          printf 'android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2g\n' > gradle.properties
+          printf 'android.useAndroidX=true\nandroid.suppressUnsupportedCompileSdk=34\norg.gradle.jvmargs=-Xmx3g\n' > gradle.properties
 
           cat << 'EOF' > build.gradle
           buildscript {
@@ -55,7 +55,7 @@ jobs:
           plugins { id 'com.android.application' }
           android {
               namespace 'com.example.ioscam'
-              compileSdk 33
+              compileSdk 34
               defaultConfig { applicationId "com.example.ioscam"; minSdk 24; targetSdk 33; versionCode 1; versionName "1.0" }
               compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
           }
@@ -69,6 +69,9 @@ jobs:
               implementation 'androidx.camera:camera-view:1.2.3'
               implementation 'androidx.camera:camera-video:1.2.3'
               implementation 'androidx.camera:camera-extensions:1.2.3'
+              implementation 'androidx.media3:media3-common:1.2.1'
+              implementation 'androidx.media3:media3-effect:1.2.1'
+              implementation 'androidx.media3:media3-transformer:1.2.1'
           }
           EOF
 
@@ -131,6 +134,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/drawable/ic_flip.xml
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
               <path android:fillColor="#FFFFFF" android:pathData="M12,6v3l4,-4l-4,-4v3c-4.42,0 -8,3.58 -8,8c0,1.57 0.46,3.03 1.24,4.26L6.7,14.8c-0.45,-0.83 -0.7,-1.79 -0.7,-2.8c0,-3.31 2.69,-6 6,-6zM18.76,7.74L17.3,9.2c0.44,0.84 0.7,1.79 0.7,2.8c0,3.31 -2.69,6 -6,6v-3l-4,4l4,4v-3c4.42,0 8,-3.58 8,-8c0,-1.57 -0.46,-3.03 -1.24,-4.26z" />
+              <path android:fillColor="#FFFFFF" android:pathData="M12,9.8a2.2,2.2 0 1,0 0.01,0z" />
           </vector>
           EOF
 
@@ -250,8 +254,19 @@ jobs:
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
           import androidx.lifecycle.LiveData;
+          import androidx.media3.common.Effect;
+          import androidx.media3.common.MediaItem;
+          import androidx.media3.effect.MatrixTransformation;
+          import androidx.media3.transformer.Composition;
+          import androidx.media3.transformer.EditedMediaItem;
+          import androidx.media3.transformer.Effects;
+          import androidx.media3.transformer.ExportException;
+          import androidx.media3.transformer.ExportResult;
+          import androidx.media3.transformer.Transformer;
           import com.google.common.util.concurrent.ListenableFuture;
           import java.io.ByteArrayOutputStream;
+          import java.io.File;
+          import java.io.FileInputStream;
           import java.io.InputStream;
           import java.io.OutputStream;
           import java.text.SimpleDateFormat;
@@ -264,12 +279,14 @@ jobs:
           public class MainActivity extends AppCompatActivity {
               static final int REQ = 10, WRAP = -2, MATCH = -1;
               static final float[] EXTRA = {0.5f, 2f, 3f, 4f, 5f, 8f, 10f};
+              static final long STEP_MIN = 66667L;   // video analysis: ~15 samples per second
+              static final float ZOOM = 1.12f;       // crop used by the post stabilization
               // key, English, Russian
               static final String[] TXT = {
                   "photo", "PHOTO", "ФОТО", "video", "VIDEO", "ВИДЕО", "settings", "Settings", "Настройки", "lang", "Language", "Язык",
                   "zoom_t", "Zoom buttons (1x is always shown)", "Кнопки зума (1x есть всегда)",
                   "stab_t", "Digital stabilization (video)", "Цифровая стабилизация (видео)",
-                  "stab_h", "Digital only, optical is off. Super/Ultra crop the picture a bit, Ultra also locks 30 fps. If video fails, use Standard.", "Только цифровая, оптическая выключена. Супер/Ультра немного кадрируют, Ультра фиксирует 30 кадров/с. Если видео не работает, выберите Стандарт.",
+                  "stab_h", "Digital only, optical is off. Super/Ultra crop the picture a bit. Ultra also locks 30 fps and stabilizes the video again after recording (takes time, saves a second file with _stab). If video fails, use Standard.", "Только цифровая, оптическая выключена. Супер/Ультра немного кадрируют. Ультра ещё фиксирует 30 кадров/с и после записи стабилизирует видео повторно (занимает время, сохраняется второй файл с _stab). Если видео не работает, выберите Стандарт.",
                   "off", "Off", "Выкл", "std", "Standard", "Стандарт", "super", "Super", "Супер", "ultra", "Ultra (max)", "Ультра (макс.)",
                   "ai_t", "Photo: phone AI mode", "Фото: AI-режим телефона",
                   "ai_auto", "Auto (AI)", "Авто (AI)", "ai_hdr", "HDR", "HDR", "ai_night", "Night", "Ночь", "ai_face", "Face retouch", "Ретушь лица",
@@ -282,6 +299,9 @@ jobs:
                   "stab_on", "Stabilization on", "Стабилизация включена",
                   "unsup", "Not supported here, using standard", "Не поддерживается, включена стандартная",
                   "stab_none", "Stabilization not supported", "Стабилизация не поддерживается",
+                  "stab_run", "Stabilizing video", "Стабилизация видео",
+                  "stab_done", "Stabilized video saved (_stab)", "Стабилизированное видео сохранено (_stab)",
+                  "stab_fail", "Stabilization failed, original kept", "Не удалось стабилизировать, оставлен оригинал",
                   "camperm", "Camera permission required", "Нужно разрешение на камеру", "err", "Error: %s", "Ошибка: %s",
                   "aiunavail", "AI mode unavailable, using normal", "AI-режим недоступен",
                   "ultrafail", "Ultra-wide cannot be opened", "Сверхширокая камера недоступна",
@@ -312,6 +332,8 @@ jobs:
               ImageCapture imageCapture;
               VideoCapture<Recorder> videoCapture;
               Recording activeRec;
+              Transformer tr;
+              RenderScript rs;   // one context per processed photo
               LiveData<ZoomState> zoomLive;
               boolean videoMode, ratio169, recording, recPaused, hasFlash, torch, dirty, ultraMode, lastVideo;
               int lang, stabMode, procLevel, procStr = 28, photoFlash = 1, aiMode = ExtensionMode.NONE;
@@ -637,21 +659,16 @@ jobs:
                       for (String id : cm.getCameraIdList()) {
                           CameraCharacteristics c = cm.getCameraCharacteristics(id);
                           Integer f = c.get(CameraCharacteristics.LENS_FACING);
-                          sb.append("ID ").append(id).append(f == null ? " ?" : (f == 1 ? " back" : (f == 0 ? " front" : " ext")));
                           float eq = equivC(c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS), c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE));
-                          if (eq > 0f) sb.append(" ~").append(Math.round(eq)).append("mm");
-                          if (Build.VERSION.SDK_INT >= 28) {
-                              Set<String> ph = c.getPhysicalCameraIds();
-                              if (ph != null && !ph.isEmpty()) sb.append(" physical ").append(ph);
-                          }
-                          sb.append("\n");
+                          sb.append("ID ").append(id).append(f == null ? " ?" : f == 1 ? " back" : f == 0 ? " front" : " ext").append(" ~").append(Math.round(eq)).append("mm");
+                          if (Build.VERSION.SDK_INT >= 28 && !c.getPhysicalCameraIds().isEmpty()) sb.append(" physical ").append(c.getPhysicalCameraIds());
+                          sb.append('\n');
                       }
-                  } catch (Exception e) { sb.append("error ").append(e.getMessage()).append("\n"); }
-                  sb.append("Zoom ").append(minZoom).append("-").append(maxZoom).append("\n0.5x: ");
-                  sb.append(minZoom < 0.99f ? "native zoom" : ultraId != null ? "camera " + ultraId : ultraPhys != null ? "lens " + ultraPhys : "not available");
+                  } catch (Exception e) { sb.append("error ").append(e.getMessage()).append('\n'); }
                   boolean[] sc = stabCaps(lens);
-                  sb.append("\nStab: standard ").append(sc[0]).append(", strong ").append(sc[1]);
-                  return sb.toString();
+                  return sb.append("Zoom ").append(minZoom).append("-").append(maxZoom).append("\n0.5x: ")
+                          .append(minZoom < 0.99f ? "native zoom" : ultraId != null ? "camera " + ultraId : ultraPhys != null ? "lens " + ultraPhys : "not available")
+                          .append("\nStab: standard ").append(sc[0]).append(", strong ").append(sc[1]).toString();
               }
 
               void openSettings() {
@@ -726,7 +743,7 @@ jobs:
                   return r;
               }
 
-              // digital stabilization only (optical is off). Ultra = strongest + fixed 30 fps
+              // digital stabilization only (optical is off). Ultra = strongest + fixed 30 fps (+ post processing)
               void applyStab(Preview.Builder pb) {
                   boolean[] cap = stabCaps(lens);
                   int mode = (stabMode >= 2 && cap[1]) ? 2 : (cap[0] ? 1 : 0);
@@ -1086,7 +1103,9 @@ jobs:
                   toast(t("processing"));
                   final int level = procLevel, str = procStr;
                   io.execute(() -> {
-                      try { processPhoto(uri, level, str); } catch (Throwable th) { runOnUiThread(() -> toast(t("procfail"))); }
+                      try { processPhoto(uri, level, str); }
+                      catch (Throwable th) { runOnUiThread(() -> toast(t("procfail"))); }
+                      finally { if (rs != null) { rs.destroy(); rs = null; } }
                       runOnUiThread(() -> loadThumb(uri, false));
                   });
               }
@@ -1135,18 +1154,16 @@ jobs:
 
               Bitmap blurBitmap(Bitmap in, float radius) {
                   try {
-                      RenderScript rs = RenderScript.create(this);
-                      try {
-                          Allocation a = Allocation.createFromBitmap(rs, in);
-                          Allocation o = Allocation.createTyped(rs, a.getType());
-                          ScriptIntrinsicBlur sb = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs));
-                          sb.setRadius(Math.min(25f, Math.max(0.1f, radius)));
-                          sb.setInput(a);
-                          sb.forEach(o);
-                          Bitmap res = Bitmap.createBitmap(in.getWidth(), in.getHeight(), Bitmap.Config.ARGB_8888);
-                          o.copyTo(res);
-                          return res;
-                      } finally { rs.destroy(); }
+                      if (rs == null) rs = RenderScript.create(this);
+                      Allocation a = Allocation.createFromBitmap(rs, in), o = Allocation.createTyped(rs, a.getType());
+                      ScriptIntrinsicBlur sb = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs));
+                      sb.setRadius(Math.min(25f, Math.max(0.1f, radius)));
+                      sb.setInput(a);
+                      sb.forEach(o);
+                      Bitmap res = Bitmap.createBitmap(in.getWidth(), in.getHeight(), Bitmap.Config.ARGB_8888);
+                      o.copyTo(res);
+                      a.destroy(); o.destroy(); sb.destroy();
+                      return res;
                   } catch (Throwable th) {
                       int f = Math.max(2, Math.round(radius * 2f));
                       Bitmap sm = Bitmap.createScaledBitmap(in, Math.max(1, in.getWidth() / f), Math.max(1, in.getHeight() / f), true);
@@ -1343,8 +1360,10 @@ jobs:
                       VideoRecordEvent.Finalize f = (VideoRecordEvent.Finalize) e;
                       activeRec = null;
                       setRecUi(false);
-                      if (!f.hasError()) loadThumb(f.getOutputResults().getOutputUri(), true);
-                      else toast(String.format(t("err"), String.valueOf(f.getError())));
+                      if (f.hasError()) { toast(String.format(t("err"), String.valueOf(f.getError()))); return; }
+                      Uri vu = f.getOutputResults().getOutputUri();
+                      loadThumb(vu, true);
+                      if (stabMode == 3) stabilizeAsync(vu);
                   }
               }
 
@@ -1377,64 +1396,161 @@ jobs:
                   if (activeRec != null) activeRec.stop();
               }
 
-              // ---------------- gallery
-              void loadThumb(final Uri uri, final boolean video) {
-                  lastUri = uri;
-                  lastVideo = video;
-                  new Thread(() -> {
-                      Bitmap bmp = null;
+              // ---------------- Ultra: stabilization of the recorded video (digital, translation + crop)
+              void busy(String s) {
+                  if (recording) return;
+                  recTimer.setVisibility(s == null ? View.GONE : View.VISIBLE);
+                  if (s != null) recTimer.setText(s);
+              }
+
+              void stabilizeAsync(final Uri uri) {
+                  busy(t("stab_run") + " 0%");
+                  io.execute(() -> {
                       try {
-                          if (video) {
-                              MediaMetadataRetriever mr = new MediaMetadataRetriever();
-                              mr.setDataSource(this, uri);
-                              bmp = mr.getFrameAtTime(0);
-                              mr.release();
-                          } else {
-                              BitmapFactory.Options o = new BitmapFactory.Options();
-                              o.inSampleSize = 8;
-                              InputStream is = getContentResolver().openInputStream(uri);
-                              bmp = BitmapFactory.decodeStream(is, null, o);
-                              is.close();
-                              InputStream is2 = getContentResolver().openInputStream(uri);
-                              int ori = new ExifInterface(is2).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1);
-                              is2.close();
-                              if (bmp != null) bmp = rotate(bmp, ori);
-                          }
-                      } catch (Exception ignored) { }
-                      final Bitmap fb = bmp;
-                      if (fb != null) runOnUiThread(() -> { btnGallery.setPadding(0, 0, 0, 0); btnGallery.setImageBitmap(fb); });
-                  }).start();
+                          final float[][] d = analyze(uri);
+                          ui.post(() -> renderStab(uri, d));
+                      } catch (Throwable th) { ui.post(() -> { busy(null); toast(t("stab_fail")); }); }
+                  });
               }
 
-              void openGallery() {
+              // returns {smoothing correction x, y (fractions of width/height) for each sample, {sample step in us}}
+              float[][] analyze(Uri uri) throws Exception {
+                  MediaMetadataRetriever mr = new MediaMetadataRetriever();
                   try {
-                      Intent i;
-                      if (lastUri != null) {
-                          i = new Intent(Intent.ACTION_VIEW);
-                          i.setDataAndType(lastUri, lastVideo ? "video/*" : "image/*");
-                          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                      } else {
-                          i = new Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+                      mr.setDataSource(this, uri);
+                      long durUs = Long.parseLong(mr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)) * 1000L;
+                      Bitmap f0 = mr.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST);
+                      if (f0 == null) throw new Exception("no frame");
+                      float sc = 200f / Math.max(f0.getWidth(), f0.getHeight());
+                      final int sw = Math.max(32, Math.round(f0.getWidth() * sc)), sh = Math.max(32, Math.round(f0.getHeight() * sc));
+                      final long step = Math.max(STEP_MIN, durUs / 1800);
+                      final int n = (int) (durUs / step) + 1, rx = Math.max(3, sw / 8), ry = Math.max(3, sh / 8);
+                      float[] ax = new float[n], ay = new float[n];
+                      float[][] prev = prof(f0, sw, sh);
+                      f0.recycle();
+                      for (int i = 1; i < n; i++) {
+                          Bitmap b = Build.VERSION.SDK_INT >= 27
+                                  ? mr.getScaledFrameAtTime(i * step, MediaMetadataRetriever.OPTION_CLOSEST, sw, sh)
+                                  : mr.getFrameAtTime(i * step, MediaMetadataRetriever.OPTION_CLOSEST);
+                          float dx = 0, dy = 0;
+                          if (b != null) {
+                              float[][] cur = prof(b, sw, sh);
+                              b.recycle();
+                              dx = shift1d(prev[0], cur[0], rx);
+                              dy = shift1d(prev[1], cur[1], ry);
+                              prev = cur;
+                          }
+                          ax[i] = ax[i - 1] + dx / sw;
+                          ay[i] = ay[i - 1] + dy / sh;
+                          if (i % 8 == 0) { final int pct = i * 100 / n; ui.post(() -> busy(t("stab_run") + " " + pct + "%")); }
                       }
-                      startActivity(i);
-                  } catch (Exception e) { toast(t("nogallery")); }
+                      int r = Math.max(2, Math.round(550000f / step));   // ~0.55 s smoothing window
+                      float[] sx = smooth(ax, r), sy = smooth(ay, r), cx = new float[n], cy = new float[n];
+                      float m = (ZOOM - 1f) / (2f * ZOOM);
+                      for (int i = 0; i < n; i++) {
+                          cx[i] = Math.max(-m, Math.min(m, sx[i] - ax[i]));
+                          cy[i] = Math.max(-m, Math.min(m, sy[i] - ay[i]));
+                      }
+                      return new float[][]{cx, cy, {step}};
+                  } finally { mr.release(); }
               }
-          }
-          EOF
 
-      - name: Build APK with Gradle
-        shell: bash
-        run: gradle assembleDebug --console=plain 2>&1 | tee build.log
+              // brightness profiles along x and y (high-passed), used to measure the shift between frames
+              float[][] prof(Bitmap src, int sw, int sh) {
+                  Bitmap b = (src.getWidth() == sw && src.getHeight() == sh) ? src : Bitmap.createScaledBitmap(src, sw, sh, true);
+                  int[] p = new int[sw * sh];
+                  b.getPixels(p, 0, sw, 0, 0, sw, sh);
+                  if (b != src) b.recycle();
+                  float[] cx = new float[sw], cy = new float[sh];
+                  for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) {
+                      int q = p[y * sw + x];
+                      float l = (((q >> 16) & 255) * 77 + ((q >> 8) & 255) * 150 + (q & 255) * 29) >> 8;
+                      cx[x] += l;
+                      cy[y] += l;
+                  }
+                  for (int x = 0; x < sw; x++) cx[x] /= sh;
+                  for (int y = 0; y < sh; y++) cy[y] /= sw;
+                  return new float[][]{hp(cx), hp(cy)};
+              }
 
-      - name: Show errors
-        if: failure()
-        shell: bash
-        run: grep -n -i -B1 -A3 -E "error|what went wrong" build.log | head -80 || true
+              float[] hp(float[] a) {
+                  float[] o = new float[a.length];
+                  for (int i = 0; i < a.length; i++) {
+                      float s = 0;
+                      int c = 0;
+                      for (int j = Math.max(0, i - 6); j <= Math.min(a.length - 1, i + 6); j++) { s += a[j]; c++; }
+                      o[i] = a[i] - s / c;
+                  }
+                  return o;
+              }
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: iOS-Camera-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+              // d such that b[x] ~ a[x - d]  (content moved by +d), sub-pixel via parabola
+              float shift1d(float[] a, float[] b, int R) {
+                  int n = a.length;
+                  if (n < 2 * R + 4) return 0f;
+                  float[] cost = new float[2 * R + 1];
+                  int best = 0;
+                  float bc = Float.MAX_VALUE;
+                  for (int d = -R; d <= R; d++) {
+                      float s = 0;
+                      for (int x = R; x < n - R; x++) { float e = b[x] - a[x - d]; s += e * e; }
+                      cost[d + R] = s;
+                      if (s < bc) { bc = s; best = d; }
+                  }
+                  float sub = 0f;
+                  if (best > -R && best < R) {
+                      float l = cost[best + R - 1], m = cost[best + R], r = cost[best + R + 1], den = l - 2 * m + r;
+                      if (den > 1e-6f) sub = Math.max(-0.5f, Math.min(0.5f, 0.5f * (l - r) / den));
+                  }
+                  return best + sub;
+              }
 
-# END OF FILE
+              float[] smooth(float[] a, int r) {
+                  float[] x = a.clone(), t = new float[a.length];
+                  for (int pass = 0; pass < 2; pass++) {
+                      for (int i = 0; i < a.length; i++) {
+                          float s = 0;
+                          int c = 0;
+                          for (int j = Math.max(0, i - r); j <= Math.min(a.length - 1, i + r); j++) { s += x[j]; c++; }
+                          t[i] = s / c;
+                      }
+                      float[] sw = x; x = t; t = sw;
+                  }
+                  return x;
+              }
+
+              void renderStab(final Uri uri, float[][] d) {
+                  final float[] cx = d[0], cy = d[1];
+                  final long step = (long) d[2][0];
+                  MatrixTransformation mt = new MatrixTransformation() {
+                      @Override public Matrix getMatrix(long presentationTimeUs) {
+                          double f = Math.min(cx.length - 1.0, Math.max(0.0, presentationTimeUs / (double) step));
+                          int i = (int) f, j = Math.min(i + 1, cx.length - 1);
+                          float a = (float) (f - i), x = cx[i] + (cx[j] - cx[i]) * a, y = cy[i] + (cy[j] - cy[i]) * a;
+                          Matrix m = new Matrix();
+                          m.setScale(ZOOM, ZOOM);
+                          m.postTranslate(2f * ZOOM * x, -2f * ZOOM * y);
+                          return m;
+                      }
+                  };
+                  final File out = new File(getCacheDir(), "stab_" + System.nanoTime() + ".mp4");
+                  EditedMediaItem item = new EditedMediaItem.Builder(MediaItem.fromUri(uri))
+                          .setEffects(new Effects(Collections.emptyList(), Collections.<Effect>singletonList(mt))).build();
+                  busy(t("stab_run") + " ...");
+                  tr = new Transformer.Builder(this).addListener(new Transformer.Listener() {
+                      @Override public void onCompleted(Composition c, ExportResult r) { saveStab(out); }
+                      @Override public void onError(Composition c, ExportResult r, ExportException e) { out.delete(); busy(null); toast(t("stab_fail")); }
+                  }).build();
+                  tr.start(item, out.getAbsolutePath());
+              }
+
+              void saveStab(final File f) {
+                  io.execute(() -> {
+                      try {
+                          ContentValues cv = new ContentValues();
+                          cv.put(MediaStore.MediaColumns.DISPLAY_NAME, "VID_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + "_stab.mp4");
+                          cv.put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4");
+                          if (Build.VERSION.SDK_INT > 28) cv.put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/iOSCam");
+                          final Uri u = getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv);
+                          OutputStream os = getContentResolver().openOutputStream(u);
+           
